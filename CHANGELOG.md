@@ -3,6 +3,11 @@
 All notable changes to oxfer. The newest release comes first. This file is
 shown in the desktop app (version number in the status bar).
 
+## 0.8.4 - 2026-12-12
+
+- No functional changes. Faster builds and checks for new versions, and an
+  unused library dependency removed.
+
 ## 0.8.3 - 2026-12-12
 
 - Uploads are written directly under their final name, without a temporary
