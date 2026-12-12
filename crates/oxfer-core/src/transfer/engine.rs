@@ -216,7 +216,9 @@ impl Transfer {
         // file that is renamed afterwards. An interrupted copy starts over.
         let reader = self.src.open_read(&job.src.path, 0).await?;
         let writer = self.dst.open_write(&job.dst, 0).await?;
-        let result = self.write_and_check(job, reader, writer, control, emit).await;
+        let result = self
+            .write_and_check(job, reader, writer, control, emit)
+            .await;
         if result.is_err() {
             // Don't leave an incomplete file under the real name.
             let _ = self.dst.remove(&job.dst).await;

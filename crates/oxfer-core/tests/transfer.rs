@@ -236,7 +236,10 @@ async fn shorter_file_replaces_longer_and_verifies() {
         .await
         .unwrap();
     assert!(s.is_success(), "{s:?}");
-    assert_eq!(std::fs::read(d.dst.join("big")).unwrap(), &content[..250_000]);
+    assert_eq!(
+        std::fs::read(d.dst.join("big")).unwrap(),
+        &content[..250_000]
+    );
 }
 
 /// Delivers a few bytes, then loses the connection.
@@ -298,6 +301,35 @@ async fn interrupted_copy_leaves_no_incomplete_file() {
         .unwrap();
     assert_eq!(s.failed.len(), 1);
     assert_eq!(std::fs::read_dir(&d.dst).unwrap().count(), 0);
+}
+
+/// Panics when asked to read a file named `boom`.
+struct Panicky;
+
+#[async_trait]
+impl RemoteFs for Panicky {
+    async fn list(&self, p: &RemotePath) -> Result<Vec<Entry>> {
+        LocalFs.list(p).await
+    }
+    async fn stat(&self, p: &RemotePath) -> Result<Entry> {
+        LocalFs.stat(p).await
+    }
+    async fn open_read(&self, p: &RemotePath, o: u64) -> Result<BoxRead> {
+        assert_ne!(p.file_name(), Some("boom"), "simulated bug");
+        LocalFs.open_read(p, o).await
+    }
+    async fn open_write(&self, p: &RemotePath, o: u64) -> Result<BoxWrite> {
+        LocalFs.open_write(p, o).await
+    }
+    async fn mkdir(&self, p: &RemotePath) -> Result<()> {
+        LocalFs.mkdir(p).await
+    }
+    async fn remove(&self, p: &RemotePath) -> Result<()> {
+        LocalFs.remove(p).await
+    }
+    async fn rename(&self, a: &RemotePath, b: &RemotePath) -> Result<()> {
+        LocalFs.rename(a, b).await
+    }
 }
 
 #[tokio::test]
