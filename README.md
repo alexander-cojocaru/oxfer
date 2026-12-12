@@ -19,13 +19,13 @@ The name is *oxide* (Rust) + *transfer*.
   accept-and-save prompt for new host keys. A *changed* host key is always
   refused.
 - **FTP and FTPS** as a secondary backend.
-- **Transfer engine**: recursive directories, globs, parallel files, resume of
-  partial files, retries with exponential backoff, overwrite policies
-  (`always` / `skip` / `newer`), optional SHA-256 verification, Ctrl-C to cancel.
-  - Transfers go to a `.oxfer-part` file first and are renamed when complete.
-    The partial file's name includes a fingerprint of the source's size and
-    modification time, so a transfer only resumes a copy of the same version of
-    the file.
+- **Transfer engine**: recursive directories, globs, parallel files, retries
+  with exponential backoff, overwrite policies (`always` / `skip` / `newer`),
+  optional SHA-256 verification, Ctrl-C to cancel.
+  - Files are written directly under their final name, without a temporary
+    file and rename, so servers that react to new files (upload triggers, drop
+    directories) see them. An interrupted transfer removes the incomplete file
+    and starts over.
   - Server-supplied file names are validated before anything is written.
 - **Profiles (bookmarks)** in groups, searchable by name, host, user, group or
   directory, and **shared credentials**: save a login once (password in the OS
