@@ -3,6 +3,14 @@
 All notable changes to oxfer. The newest release comes first. This file is
 shown in the desktop app (version number in the status bar).
 
+## 0.8.3 - 2026-12-12
+
+- Uploads are written directly under their final name, without a temporary
+  `.oxfer-part` file that is renamed at the end. Servers that react to new
+  files (upload triggers, drop folders) ignored such uploads. An interrupted
+  transfer removes the incomplete file and starts over; transfers can no longer
+  be resumed. This also applies to downloads.
+
 ## 0.8.2 - 2026-11-11
 
 - Fixed uploads failing with "permission denied: <file>.oxfer-part" on servers
