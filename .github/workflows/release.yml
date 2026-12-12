@@ -7,6 +7,12 @@ on:
 permissions:
   contents: write
 
+env:
+  # Self-hosted runners keep this between runs: incremental builds instead of
+  # restoring and saving a cache on every job. Outside the checkout, which is
+  # cleaned on every run; shared with the release workflow.
+  CARGO_TARGET_DIR: ${{ github.workspace }}/../../cargo-target/oxfer
+
 jobs:
   # No GitHub-hosted runners are used (minutes are exhausted): Linux and
   # Windows archives build on the self-hosted Linux x64 runner (Windows via
@@ -20,7 +26,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
-      - uses: Swatinem/rust-cache@v2
       - name: Install cargo-xwin
         run: command -v cargo-xwin >/dev/null || cargo install --locked cargo-xwin
       - name: Build
@@ -31,7 +36,7 @@ jobs:
           cargo xwin build --release -p oxfer-cli --target x86_64-pc-windows-msvc
       - name: Package
         run: |
-          native="target/x86_64-unknown-linux-gnu/release/oxfer"
+          native="$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/release/oxfer"
           mkdir -p extras/completions
           for sh in bash zsh fish; do "$native" completions $sh > "extras/completions/oxfer.$sh"; done
           "$native" man > extras/oxfer.1
@@ -39,8 +44,8 @@ jobs:
             name="oxfer-${GITHUB_REF_NAME}-$target"
             mkdir "$name"
             case "$target" in
-              *windows*) cp "target/$target/release/oxfer.exe" "$name/" ;;
-              *) cp "target/$target/release/oxfer" "$name/"; cp -r extras/completions extras/oxfer.1 "$name/" ;;
+              *windows*) cp "$CARGO_TARGET_DIR/$target/release/oxfer.exe" "$name/" ;;
+              *) cp "$CARGO_TARGET_DIR/$target/release/oxfer" "$name/"; cp -r extras/completions extras/oxfer.1 "$name/" ;;
             esac
             cp README.md LICENSE-MIT LICENSE-APACHE "$name/"
             case "$target" in
@@ -61,7 +66,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-apple-darwin,aarch64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
       - name: Build
         run: |
           cargo build --release -p oxfer-cli --target x86_64-apple-darwin
@@ -71,14 +75,14 @@ jobs:
           # Completions and the man page are platform independent: generate
           # them once from the binary matching this machine's architecture.
           host="$(uname -m)"; [ "$host" = arm64 ] && host=aarch64
-          native="target/$host-apple-darwin/release/oxfer"
+          native="$CARGO_TARGET_DIR/$host-apple-darwin/release/oxfer"
           mkdir -p extras/completions
           for sh in bash zsh fish; do "$native" completions $sh > "extras/completions/oxfer.$sh"; done
           "$native" man > extras/oxfer.1
           for target in x86_64-apple-darwin aarch64-apple-darwin; do
             name="oxfer-${GITHUB_REF_NAME}-$target"
             mkdir "$name"
-            cp "target/$target/release/oxfer" README.md LICENSE-MIT LICENSE-APACHE "$name/"
+            cp "$CARGO_TARGET_DIR/$target/release/oxfer" README.md LICENSE-MIT LICENSE-APACHE "$name/"
             cp -r extras/completions extras/oxfer.1 "$name/"
             tar czf "$name.tar.gz" "$name"
           done
@@ -93,18 +97,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
       - name: Build the frontend
         working-directory: ui
         run: npm ci && npm run build
       - name: Build oxfer.app (universal)
         working-directory: crates/oxfer-gui
-        run: npx --yes @tauri-apps/cli@2 build --target universal-apple-darwin --bundles app
+        run: |
+          # The target directory is kept between runs: drop the last bundle.
+          rm -rf "$CARGO_TARGET_DIR/universal-apple-darwin/release/bundle"
+          npx --yes @tauri-apps/cli@2 build --target universal-apple-darwin --bundles app
       # The signing certificate is the self-signed "oxfer local signing"
       # identity, exported as a base64 .p12 (see README, "Releasing").
       - name: Import the signing certificate
@@ -130,7 +134,7 @@ jobs:
       - name: Sign and package
         run: |
           dmg="oxfer-${GITHUB_REF_NAME}-macos-universal.dmg"
-          scripts/package-macos-dmg.sh target/universal-apple-darwin/release/bundle/macos/oxfer.app "$dmg"
+          scripts/package-macos-dmg.sh "$CARGO_TARGET_DIR"/universal-apple-darwin/release/bundle/macos/oxfer.app "$dmg"
           echo "ASSET=$dmg" >> "$GITHUB_ENV"
       # The in-app updater downloads the signed app as .app.tar.gz and verifies
       # it against the public key in tauri.conf.json (see README, "Releasing"); the
@@ -147,7 +151,7 @@ jobs:
           archive="oxfer-${GITHUB_REF_NAME}-macos-universal.app.tar.gz"
           # COPYFILE_DISABLE keeps macOS tar from adding AppleDouble `._*`
           # entries, which the updater fails to unpack.
-          COPYFILE_DISABLE=1 tar -czf "$archive" -C target/universal-apple-darwin/release/bundle/macos oxfer.app
+          COPYFILE_DISABLE=1 tar -czf "$archive" -C "$CARGO_TARGET_DIR/universal-apple-darwin/release/bundle/macos" oxfer.app
           npx --yes @tauri-apps/cli@2 signer sign "$archive"
           echo "UPDATER_ASSET=$archive" >> "$GITHUB_ENV"
       - uses: softprops/action-gh-release@v2
@@ -169,12 +173,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
-      - uses: Swatinem/rust-cache@v2
       - name: Install cargo-xwin
         run: command -v cargo-xwin >/dev/null || cargo install --locked cargo-xwin
       # Tauri builds the installer with NSIS (`makensis`), plus clang/lld for
@@ -188,7 +189,10 @@ jobs:
         working-directory: crates/oxfer-gui
         env:
           XWIN_ACCEPT_LICENSE: "1"
-        run: npx --yes @tauri-apps/cli@2 build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis
+        run: |
+          # The target directory is kept between runs: drop the last installer.
+          rm -rf "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/bundle"
+          npx --yes @tauri-apps/cli@2 build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis
       - name: Sign and package
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -199,7 +203,7 @@ jobs:
             exit 1
           fi
           installer="oxfer-${GITHUB_REF_NAME}-windows-x64-setup.exe"
-          cp target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe "$installer"
+          cp "$CARGO_TARGET_DIR"/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe "$installer"
           # The in-app updater runs this installer and verifies its signature.
           npx --yes @tauri-apps/cli@2 signer sign "$installer"
           echo "INSTALLER=$installer" >> "$GITHUB_ENV"

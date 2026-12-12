@@ -14,6 +14,10 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
+  # Self-hosted runners keep this between runs: incremental builds instead of
+  # restoring and saving a cache on every job. Outside the checkout, which is
+  # cleaned on every run; shared with the release workflow.
+  CARGO_TARGET_DIR: ${{ github.workspace }}/../../cargo-target/oxfer
 
 jobs:
   # A release pull request only bumps version numbers and the changelog:
@@ -50,30 +54,25 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       # oxfer-gui (Tauri) needs webview system libraries; it has its own job.
       - run: cargo clippy --workspace --exclude oxfer-gui --all-targets
       - run: cargo test --workspace --exclude oxfer-gui
 
+  # macOS only: no Linux app is shipped, and the one Linux runner is the
+  # bottleneck. The Windows app is built (not tested) by the release workflow.
   gui:
     needs: scope
     if: needs.scope.outputs.code == 'true'
-    strategy:
-      matrix:
-        os: [linux, macos]
-    runs-on: ${{ matrix.os == 'linux' && fromJSON('["self-hosted","linux","x64"]') || fromJSON('["self-hosted","macOS"]') }}
+    runs-on: [self-hosted, macOS]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      - uses: Swatinem/rust-cache@v2
       - run: npm ci
         working-directory: ui
       - run: npm test
@@ -95,7 +94,6 @@ jobs:
         with:
           components: clippy
           targets: x86_64-pc-windows-msvc
-      - uses: Swatinem/rust-cache@v2
       - run: command -v cargo-xwin >/dev/null || cargo install --locked cargo-xwin
       - run: cargo xwin clippy --workspace --exclude oxfer-gui --all-targets --target x86_64-pc-windows-msvc
         env:
