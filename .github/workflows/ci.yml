@@ -1,16 +1,46 @@
 name: CI
 
+# Only pull requests: main accepts changes through pull requests alone, and the
+# pull request run already tested the merge result. A tag push starts the
+# release workflow, which builds everything again anyway.
 on:
-  push:
-    branches: [main]
   pull_request:
+
+# A new push to a pull request makes the run for the previous one pointless.
+concurrency:
+  group: ci-${{ github.head_ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
 
 jobs:
+  # A release pull request only bumps version numbers and the changelog:
+  # nothing to build or test.
+  scope:
+    runs-on: [self-hosted, linux, x64]
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: diff
+        run: |
+          changed=$(git diff -U0 HEAD^1 HEAD -- . ':(exclude)CHANGELOG.md' \
+            | grep -E '^[+-]' | grep -vE '^(\+\+\+|---) ' \
+            | grep -vE 'version"? ?[=:] ?"[0-9]+\.[0-9]+\.[0-9]+"' || true)
+          if [ -z "$changed" ]; then
+            echo "Only version numbers and CHANGELOG.md changed: skipping the checks."
+            echo code=false >> "$GITHUB_OUTPUT"
+          else
+            echo code=true >> "$GITHUB_OUTPUT"
+          fi
+
   check:
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
     strategy:
       matrix:
         os: [linux, macos]
@@ -27,6 +57,8 @@ jobs:
       - run: cargo test --workspace --exclude oxfer-gui
 
   gui:
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
     strategy:
       matrix:
         os: [linux, macos]
@@ -54,6 +86,8 @@ jobs:
   # No Windows runner is available: type-check and lint the Windows target by
   # cross-compiling on the Linux runner (tests cannot run there).
   windows:
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
     runs-on: [self-hosted, linux, x64]
     steps:
       - uses: actions/checkout@v4
