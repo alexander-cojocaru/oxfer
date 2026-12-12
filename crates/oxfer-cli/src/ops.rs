@@ -24,8 +24,10 @@ pub struct TransferArgs {
     /// What to do when the destination file exists
     #[arg(long, value_enum, default_value_t = Overwrite::Always)]
     pub overwrite: Overwrite,
-    /// Start over instead of resuming partial files
-    #[arg(long)]
+    /// No effect, kept for existing scripts: files are always written
+    /// directly under their final name, so there is nothing to resume.
+    #[arg(long, hide = true)]
+    #[allow(dead_code)]
     pub no_resume: bool,
     /// Compare SHA-256 of source and destination after copying
     #[arg(long)]
@@ -60,7 +62,6 @@ impl TransferArgs {
                 Overwrite::Skip => OverwritePolicy::Skip,
                 Overwrite::Newer => OverwritePolicy::NewerOnly,
             },
-            resume: !self.no_resume,
             verify: self.verify,
             concurrency: self.jobs,
             retries: self.retries,

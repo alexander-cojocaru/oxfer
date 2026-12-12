@@ -5,8 +5,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use oxfer_core::transfer::{
-    part_path, ConflictAction, Control, Event, OverwritePolicy, Transfer, TransferOptions,
-    PART_SUFFIX,
+    ConflictAction, Control, Event, OverwritePolicy, Transfer, TransferOptions,
 };
 use oxfer_core::{BoxRead, BoxWrite, Entry, Error, LocalFs, RemoteFs, RemotePath, Result};
 use tempfile::TempDir;
@@ -71,24 +70,8 @@ async fn copies_directory_tree() {
         1_000_000
     );
     assert!(d.dst.join("tree/empty").is_dir());
-    let leftovers = std::fs::read_dir(d.dst.join("tree"))
-        .unwrap()
-        .filter(|e| {
-            e.as_ref()
-                .unwrap()
-                .file_name()
-                .to_string_lossy()
-                .ends_with(PART_SUFFIX)
-        })
-        .count();
-    assert_eq!(leftovers, 0);
-}
-
-/// The partial file a transfer of the local file `src` into `dst_dir` uses.
-async fn local_part(src: &Path, dst_dir: &Path) -> std::path::PathBuf {
-    let entry = LocalFs.stat(&rp(src)).await.unwrap();
-    let dst = rp(&dst_dir.join(src.file_name().unwrap()));
-    std::path::PathBuf::from(part_path(&dst, &entry).as_str())
+    // a.txt, sub, empty: no temporary files left behind
+    assert_eq!(std::fs::read_dir(d.dst.join("tree")).unwrap().count(), 3);
 }
 
 #[tokio::test]
@@ -239,103 +222,85 @@ async fn overwrite_policies() {
 }
 
 #[tokio::test]
-async fn resumes_partial_file_and_verifies() {
+async fn shorter_file_replaces_longer_and_verifies() {
     let d = dirs();
     let content: Vec<u8> = (0..600_000u32).map(|i| (i % 251) as u8).collect();
-    write(&d.src.join("big"), &content);
-    write(
-        &local_part(&d.src.join("big"), &d.dst).await,
-        &content[..250_000],
-    );
-
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    write(&d.src.join("big"), &content[..250_000]);
+    write(&d.dst.join("big"), &content);
     let o = TransferOptions {
         verify: true,
         ..opts()
     };
     let s = transfer(o)
-        .copy(
-            &[rp(&d.src.join("big"))],
-            &rp(&d.dst),
-            Some(tx),
-            Control::new(),
-        )
+        .copy(&[rp(&d.src.join("big"))], &rp(&d.dst), None, Control::new())
         .await
         .unwrap();
     assert!(s.is_success(), "{s:?}");
-    assert_eq!(std::fs::read(d.dst.join("big")).unwrap(), content);
+    assert_eq!(
+        std::fs::read(d.dst.join("big")).unwrap(),
+        &content[..250_000]
+    );
+}
 
-    // the first progress event reports the resumed offset
-    let mut first = None;
-    while let Ok(ev) = rx.try_recv() {
-        if let Event::Progress { done, .. } = ev {
-            first.get_or_insert(done);
-        }
+/// Delivers a few bytes, then loses the connection.
+struct BrokenSource(LocalFs);
+
+struct Broken;
+
+impl tokio::io::AsyncRead for Broken {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        _: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Err(std::io::Error::other("connection lost")))
     }
-    assert_eq!(first, Some(250_000));
+}
+
+#[async_trait]
+impl RemoteFs for BrokenSource {
+    async fn list(&self, p: &RemotePath) -> Result<Vec<Entry>> {
+        self.0.list(p).await
+    }
+    async fn stat(&self, p: &RemotePath) -> Result<Entry> {
+        self.0.stat(p).await
+    }
+    async fn open_read(&self, _: &RemotePath, _: u64) -> Result<BoxRead> {
+        use tokio::io::AsyncReadExt;
+        Ok(Box::new((&b"partial"[..]).chain(Broken)))
+    }
+    async fn open_write(&self, p: &RemotePath, o: u64) -> Result<BoxWrite> {
+        self.0.open_write(p, o).await
+    }
+    async fn mkdir(&self, p: &RemotePath) -> Result<()> {
+        self.0.mkdir(p).await
+    }
+    async fn remove(&self, p: &RemotePath) -> Result<()> {
+        self.0.remove(p).await
+    }
+    async fn rename(&self, f: &RemotePath, t: &RemotePath) -> Result<()> {
+        self.0.rename(f, t).await
+    }
 }
 
 #[tokio::test]
-async fn corrupt_partial_is_caught_by_verify() {
+async fn interrupted_copy_leaves_no_incomplete_file() {
     let d = dirs();
     write(&d.src.join("f"), &[1u8; 100_000]);
-    write(&local_part(&d.src.join("f"), &d.dst).await, &[9u8; 40_000]); // wrong prefix
-    let o = TransferOptions {
-        verify: true,
-        retries: 0,
-        ..opts()
-    };
-    let s = transfer(o)
+    let t = Transfer::new(
+        Arc::new(BrokenSource(LocalFs)),
+        Arc::new(LocalFs),
+        TransferOptions {
+            retries: 0,
+            ..opts()
+        },
+    );
+    let s = t
         .copy(&[rp(&d.src.join("f"))], &rp(&d.dst), None, Control::new())
         .await
         .unwrap();
     assert_eq!(s.failed.len(), 1);
-    assert!(!d.dst.join("f").exists());
-    // the bad partial was discarded, so a second run succeeds
-    let o = TransferOptions {
-        verify: true,
-        retries: 0,
-        ..opts()
-    };
-    let s = transfer(o)
-        .copy(&[rp(&d.src.join("f"))], &rp(&d.dst), None, Control::new())
-        .await
-        .unwrap();
-    assert!(s.is_success());
-}
-
-#[tokio::test]
-async fn partial_of_an_older_source_is_not_resumed() {
-    let d = dirs();
-    let src = d.src.join("f");
-    let old: Vec<u8> = vec![1u8; 300_000];
-    write(&src, &old);
-    let stale = local_part(&src, &d.dst).await;
-    write(&stale, &old[..100_000]);
-
-    // Same size, new content and modification time: the leftover must not be used.
-    let new: Vec<u8> = vec![2u8; 300_000];
-    write(&src, &new);
-    let f = std::fs::File::options().write(true).open(&src).unwrap();
-    f.set_modified(std::time::SystemTime::now() + Duration::from_secs(60))
-        .unwrap();
-    drop(f);
-    assert_ne!(local_part(&src, &d.dst).await, stale);
-
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let s = transfer(opts())
-        .copy(&[rp(&src)], &rp(&d.dst), Some(tx), Control::new())
-        .await
-        .unwrap();
-    assert!(s.is_success(), "{s:?}");
-    assert_eq!(std::fs::read(d.dst.join("f")).unwrap(), new);
-    let mut first = None;
-    while let Ok(ev) = rx.try_recv() {
-        if let Event::Progress { done, .. } = ev {
-            first.get_or_insert(done);
-        }
-    }
-    assert_eq!(first, Some(0));
+    assert_eq!(std::fs::read_dir(&d.dst).unwrap().count(), 0);
 }
 
 /// Panics when asked to read a file named `boom`.
@@ -587,8 +552,8 @@ async fn path_traversal_from_server_is_skipped() {
     assert!(plan.skipped[0].1.contains("unsafe"));
 }
 
-/// Refuses to create anything that isn't the final file name, like an
-/// upload-only drop directory or a server with file name rules.
+/// Refuses to create anything that isn't the final file name, and any
+/// rename, like an upload-only drop directory or a server with file name rules.
 struct NoPartFiles(LocalFs);
 
 #[async_trait]
@@ -603,7 +568,7 @@ impl RemoteFs for NoPartFiles {
         self.0.open_read(p, o).await
     }
     async fn open_write(&self, p: &RemotePath, o: u64) -> Result<BoxWrite> {
-        if p.as_str().ends_with(PART_SUFFIX) {
+        if p.file_name() != Some("OPT_MUT.000") {
             return Err(Error::PermissionDenied(p.clone()));
         }
         self.0.open_write(p, o).await
@@ -620,7 +585,7 @@ impl RemoteFs for NoPartFiles {
 }
 
 #[tokio::test]
-async fn refused_part_file_falls_back_to_direct_write() {
+async fn writes_the_final_name_without_temporary_file() {
     let d = dirs();
     write(&d.src.join("OPT_MUT.000"), b"new content");
     write(&d.dst.join("OPT_MUT.000"), b"old");
@@ -647,4 +612,65 @@ async fn refused_part_file_falls_back_to_direct_write() {
         b"new content"
     );
     assert_eq!(std::fs::read_dir(&d.dst).unwrap().count(), 1);
+}
+
+/// A drop directory whose consumer takes every file away as soon as it is
+/// written: files are never found afterwards.
+struct PickedUp(LocalFs);
+
+#[async_trait]
+impl RemoteFs for PickedUp {
+    async fn list(&self, p: &RemotePath) -> Result<Vec<Entry>> {
+        self.0.list(p).await
+    }
+    async fn stat(&self, p: &RemotePath) -> Result<Entry> {
+        let e = self.0.stat(p).await?;
+        if e.is_dir() {
+            Ok(e)
+        } else {
+            Err(Error::NotFound(p.clone()))
+        }
+    }
+    async fn open_read(&self, p: &RemotePath, _: u64) -> Result<BoxRead> {
+        Err(Error::NotFound(p.clone()))
+    }
+    async fn open_write(&self, p: &RemotePath, o: u64) -> Result<BoxWrite> {
+        self.0.open_write(p, o).await
+    }
+    async fn mkdir(&self, p: &RemotePath) -> Result<()> {
+        self.0.mkdir(p).await
+    }
+    async fn remove(&self, p: &RemotePath) -> Result<()> {
+        self.0.remove(p).await
+    }
+    async fn rename(&self, f: &RemotePath, t: &RemotePath) -> Result<()> {
+        self.0.rename(f, t).await
+    }
+}
+
+#[tokio::test]
+async fn file_picked_up_right_after_writing_counts_as_done() {
+    let d = dirs();
+    write(&d.src.join("order.xml"), b"<order/>");
+    let t = Transfer::new(
+        Arc::new(LocalFs),
+        Arc::new(PickedUp(LocalFs)),
+        TransferOptions {
+            verify: true,
+            retries: 0,
+            ..opts()
+        },
+    );
+    let s = t
+        .copy(
+            &[rp(&d.src.join("order.xml"))],
+            &rp(&d.dst),
+            None,
+            Control::new(),
+        )
+        .await
+        .unwrap();
+    assert!(s.is_success(), "{s:?}");
+    assert_eq!(s.completed, 1);
+    assert_eq!(std::fs::read(d.dst.join("order.xml")).unwrap(), b"<order/>");
 }

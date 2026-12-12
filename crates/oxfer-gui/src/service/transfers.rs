@@ -27,17 +27,11 @@ pub enum OverwriteDto {
     Ask,
 }
 
-fn yes() -> bool {
-    true
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TransferOptionsDto {
     #[serde(default)]
     pub overwrite: OverwriteDto,
-    #[serde(default = "yes")]
-    pub resume: bool,
     #[serde(default)]
     pub verify: bool,
     #[serde(default)]
@@ -48,7 +42,6 @@ impl Default for TransferOptionsDto {
     fn default() -> Self {
         Self {
             overwrite: OverwriteDto::Ask,
-            resume: true,
             verify: false,
             concurrency: None,
         }
@@ -186,7 +179,6 @@ pub(crate) fn core_options(
             OverwriteDto::Ask => OverwritePolicy::Ask,
         },
         on_conflict: (dto.overwrite == OverwriteDto::Ask).then_some(resolver),
-        resume: dto.resume,
         verify: dto.verify,
         concurrency: dto.concurrency.unwrap_or(4).clamp(1, 16),
         // Sources are exact paths picked in the file list, never patterns.

@@ -6,11 +6,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc::UnboundedSender, Semaphore};
 use tokio::task::JoinSet;
 
-use crate::{Entry, Error, RemoteFs, RemotePath, Result};
+use crate::{BoxRead, BoxWrite, Entry, Error, RemoteFs, RemotePath, Result};
 
 use super::{
-    part_path, Conflict, ConflictAction, Control, Event, Job, OverwritePolicy, Plan, Summary,
-    TransferOptions,
+    Conflict, ConflictAction, Control, Event, Job, OverwritePolicy, Plan, Summary, TransferOptions,
 };
 
 const CHUNK: usize = 256 * 1024;
@@ -197,7 +196,6 @@ impl Transfer {
         emit: &(dyn Fn(Event) + Send + Sync),
     ) -> Result<Outcome> {
         control.checkpoint().await?;
-        let total = job.src.size;
 
         let existing = match self.dst.stat(&job.dst).await {
             Ok(e) if e.is_dir() => {
@@ -213,33 +211,32 @@ impl Transfer {
             }
         }
 
-        let tmp = part_path(&job.dst, &job.src);
-        let mut offset = 0;
-        // Without a modification time we cannot tell whether a leftover partial
-        // file belongs to this version of the source, so start over.
-        if self.opts.resume && job.src.modified.is_some() {
-            if let Ok(part) = self.dst.stat(&tmp).await {
-                if part.size <= total {
-                    offset = part.size;
-                }
-            }
+        // Written straight to the final name: systems that watch a folder for
+        // new files (upload triggers, drop directories) ignore a temporary
+        // file that is renamed afterwards. An interrupted copy starts over.
+        let reader = self.src.open_read(&job.src.path, 0).await?;
+        let writer = self.dst.open_write(&job.dst, 0).await?;
+        let result = self
+            .write_and_check(job, reader, writer, control, emit)
+            .await;
+        if result.is_err() {
+            // Don't leave an incomplete file under the real name.
+            let _ = self.dst.remove(&job.dst).await;
         }
+        result
+    }
 
-        let mut reader = self.src.open_read(&job.src.path, offset).await?;
-        // Some servers refuse files they don't expect: upload-only drop
-        // directories, name filters, mainframe naming rules. When the part
-        // file is refused, write straight to the destination name instead
-        // (no resume, no atomic rename, but the upload goes through).
-        let (target, mut writer) = match self.dst.open_write(&tmp, offset).await {
-            Ok(w) => (&tmp, w),
-            Err(Error::PermissionDenied(_)) if offset == 0 => {
-                (&job.dst, self.dst.open_write(&job.dst, 0).await?)
-            }
-            Err(e) => return Err(e),
-        };
-        let direct = target == &job.dst;
+    async fn write_and_check(
+        &self,
+        job: &Job,
+        mut reader: BoxRead,
+        mut writer: BoxWrite,
+        control: &Control,
+        emit: &(dyn Fn(Event) + Send + Sync),
+    ) -> Result<Outcome> {
+        let total = job.src.size;
         let mut buf = vec![0u8; CHUNK];
-        let mut done = offset;
+        let mut done = 0;
         emit(Event::Progress {
             id: job.id,
             done,
@@ -263,7 +260,12 @@ impl Transfer {
         drop(writer);
         drop(reader);
 
-        let written = self.dst.stat(target).await?.size;
+        let written = match self.dst.stat(&job.dst).await {
+            Ok(e) => e.size,
+            // A watching system may already have picked the file up.
+            Err(Error::NotFound(_)) if done == total => return Ok(Outcome::Done(total)),
+            Err(e) => return Err(e),
+        };
         if written != total {
             return Err(Error::Protocol(format!(
                 "size mismatch for {}: expected {total} bytes, destination has {written}",
@@ -271,29 +273,21 @@ impl Transfer {
             )));
         }
         if self.opts.verify {
-            let (a, b) = tokio::try_join!(
+            let (a, b) = tokio::join!(
                 digest(&*self.src, &job.src.path, control),
-                digest(&*self.dst, target, control)
-            )?;
-            if a != b {
-                // The partial content is wrong; make sure a retry starts over.
-                if !direct {
-                    let _ = self.dst.remove(&tmp).await;
-                }
+                digest(&*self.dst, &job.dst, control)
+            );
+            let b = match b {
+                Err(Error::NotFound(_)) => return Ok(Outcome::Done(total)),
+                b => b?,
+            };
+            if a? != b {
                 return Err(Error::Protocol(format!(
                     "checksum mismatch for {}",
                     job.dst
                 )));
             }
         }
-
-        if direct {
-            return Ok(Outcome::Done(total));
-        }
-        if existing.is_some() {
-            self.dst.remove(&job.dst).await?;
-        }
-        self.dst.rename(&tmp, &job.dst).await?;
         Ok(Outcome::Done(total))
     }
 

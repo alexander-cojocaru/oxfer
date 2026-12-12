@@ -769,7 +769,6 @@ async fn watch_edit(
             dest_dir: remote_dir.to_string(),
             options: TransferOptionsDto {
                 overwrite: OverwriteDto::Overwrite,
-                resume: false,
                 verify: false,
                 concurrency: Some(1),
             },

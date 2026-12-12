@@ -88,7 +88,6 @@ export type OverwritePolicy = 'ask' | 'overwrite' | 'skip' | 'newerOnly';
 
 export interface TransferOptions {
   overwrite: OverwritePolicy;
-  resume?: boolean;
   verify?: boolean;
   concurrency?: number | null;
 }
