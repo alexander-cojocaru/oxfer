@@ -6,6 +6,7 @@
   import { api } from '../lib/api';
   import { app } from '../lib/state.svelte';
   import { t } from '../lib/i18n';
+  import { dragging, dropzone, pressDrag, type DropZone } from '../lib/drag.svelte';
   import { groupNames, groupProfiles, parentGroups } from '../lib/profiles';
   import type { Credential, Profile, SessionInfo } from '../lib/types';
 
@@ -143,6 +144,9 @@
   let moving = $state<string | null>(null);
   let dragged = $state<string | null>(null);
   let dropTarget = $state<string | null>(null);
+  $effect(() => {
+    if (!dragging.view) dragged = null;
+  });
   const allGroups = $derived(groupNames(app.profiles));
 
   const focusOnMount = (el: HTMLElement) => el.focus();
@@ -161,19 +165,23 @@
     }
   }
 
+  function onprofilepress(e: PointerEvent, name: string) {
+    pressDrag(
+      e,
+      () => {
+        dragged = name;
+        return { drag: { kind: 'profile', name }, label: name };
+      },
+      (err) => app.error(err),
+    );
+  }
+
   // `target` is a group path, or `''` for the ungrouped list.
-  const dropProps = (target: string) => ({
-    ondragover: (e: DragEvent) => {
-      if (dragged === null) return;
-      e.preventDefault();
-      dropTarget = target;
-    },
-    ondragleave: () => {
-      if (dropTarget === target) dropTarget = null;
-    },
-    ondrop: (e: DragEvent) => {
-      e.preventDefault();
-      if (dragged !== null) void moveTo(dragged, target || null);
+  const zone = (target: string): DropZone => ({
+    accepts: (drag) => drag?.kind === 'profile',
+    over: (active) => (dropTarget = active ? target : null),
+    drop: (drag) => {
+      if (drag.kind === 'profile') void moveTo(drag.name, target || null);
     },
   });
 
@@ -244,7 +252,7 @@
   <TunnelList />
 
   <section class="section profiles" class:closed={!profilesOpen}>
-  <div class="head" class:drop={dropTarget === ''} {...dropProps('')}>
+  <div class="head" class:drop={dropTarget === ''} use:dropzone={zone('')}>
     <h3>
       <button type="button" class="toggle" aria-expanded={profilesOpen} onclick={() => toggleSection('profiles')}>
         <span class="chevron" class:open={profilesOpen} aria-hidden="true">▸</span>{t('savedProfiles')}
@@ -295,7 +303,7 @@
         }}
       />
     </div>
-    <div class="scroll">
+    <div class="scroll" data-autoscroll>
     {#if groups.length === 0}
       <p class="empty">{t('noProfileMatches')}</p>
     {/if}
@@ -307,7 +315,7 @@
           type="button"
           class="group"
           class:drop={dropTarget === g.name}
-          {...dropProps(g.name)}
+          use:dropzone={zone(g.name)}
           style:padding-left="{6 + indent(g.depth)}px"
           aria-expanded={open}
           onclick={() => toggleGroup(g.name!)}
@@ -328,16 +336,7 @@
             <li
               class="item profile"
               class:dragging={dragged === p.name}
-              draggable="true"
-              ondragstart={(e) => {
-                dragged = p.name;
-                e.dataTransfer?.setData('text/plain', p.name);
-                if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
-              }}
-              ondragend={() => {
-                dragged = null;
-                dropTarget = null;
-              }}
+              onpointerdown={(e) => onprofilepress(e, p.name)}
               oncontextmenu={(e) => openProfileMenu(e, p)}
             >
               <button

@@ -3793,6 +3793,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxfer-dragout"
+version = "0.8.5"
+dependencies = [
+ "block2",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "oxfer-ftp"
 version = "0.8.5"
 dependencies = [
@@ -3818,6 +3830,7 @@ dependencies = [
  "directories 5.0.1",
  "oxfer-config",
  "oxfer-core",
+ "oxfer-dragout",
  "oxfer-ftp",
  "oxfer-sftp",
  "oxfer-testutil",

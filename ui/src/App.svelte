@@ -24,6 +24,7 @@
   import { t } from './lib/i18n';
   import { shortcuts } from './lib/shortcuts.svelte';
   import { isActive, totalSpeed } from './lib/transfers';
+  import { dragging, onNativeDrag } from './lib/drag.svelte';
   import { clamp, loadSize, PARALLEL, QUEUE, saveSize, SIDEBAR, SPLIT } from './lib/layout';
   import Splitter from './components/Splitter.svelte';
   import {
@@ -103,6 +104,7 @@
     void app.loadSessions();
     void app.loadProfiles();
     const unlisten: Array<Promise<() => void>> = [
+      api.onNativeDrag(onNativeDrag),
       api.onTransferEvent((ev) => {
         app.applyTransferEvent(ev);
         if (ev.type === 'done') {
@@ -483,7 +485,29 @@
 
 <Toasts />
 
+{#if dragging.view}
+  <div class="drag-ghost" aria-hidden="true" style:left="{dragging.view.x + 14}px" style:top="{dragging.view.y + 12}px">
+    {dragging.view.label}
+  </div>
+{/if}
+
 <style>
+  .drag-ghost {
+    position: fixed;
+    z-index: 1000;
+    max-width: 260px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    padding: 4px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-elev);
+    color: var(--fg);
+    font-size: 12px;
+    box-shadow: 0 4px 14px rgb(0 0 0 / 0.25);
+    pointer-events: none;
+  }
   .app {
     height: 100%;
     display: grid;

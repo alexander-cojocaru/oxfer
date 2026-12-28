@@ -4,6 +4,7 @@
 
 mod attempt;
 mod connect;
+mod dragout;
 mod dto;
 mod editor;
 mod error;

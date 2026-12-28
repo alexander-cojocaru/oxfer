@@ -5,6 +5,9 @@ shown in the desktop app (version number in the status bar).
 
 ## Unreleased
 
+- Drag and drop with Finder and Explorer: drop files or folders into a pane to
+  copy them there, or drag them out of the window into another program. Files
+  on a server are downloaded once they are dropped.
 - Permissions can be changed from the right-click menu, for one or several
   files and, if wanted, for everything inside folders.
 - SSH tunnels in the desktop app: right-click an SFTP profile, "SSH tunnel…",

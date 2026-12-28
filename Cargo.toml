@@ -8,6 +8,7 @@ default-members = [
     "crates/oxfer-cli",
     "crates/oxfer-config",
     "crates/oxfer-core",
+    "crates/oxfer-dragout",
     "crates/oxfer-ftp",
     "crates/oxfer-sftp",
     "crates/oxfer-vnc",
