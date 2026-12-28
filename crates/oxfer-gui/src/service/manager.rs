@@ -6,12 +6,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
 
 use oxfer_core::transfer::{Control, Job, Plan, Transfer};
-use oxfer_core::{remove_all, LocalFs, RemoteFs, RemotePath, ShellControl};
+use oxfer_core::{chmod_all, remove_all, Chmod, LocalFs, RemoteFs, RemotePath, ShellControl};
 use tokio_util::sync::CancellationToken;
 
 use super::attempt::Attempts;
 use super::connect::{self, ConnectEnv, ConnectRequest};
-use super::dto::{EntryDto, ProtocolDto, SessionInfo};
+use super::dto::{ChmodDto, ChmodReportDto, EntryDto, ProtocolDto, SessionInfo};
 use super::editor::{self, FilePreview, Opener};
 use super::error::{ServiceError, ServiceResult};
 use super::profiles::ProfileStore;
@@ -628,6 +628,45 @@ impl SessionManager {
             remove_all(&*fs, &p).await?;
         }
         Ok(())
+    }
+
+    /// Change the permissions of files and directories.
+    pub async fn set_permissions(
+        &self,
+        session: &str,
+        paths: &[String],
+        req: ChmodDto,
+    ) -> ServiceResult<ChmodReportDto> {
+        if req.mode > 0o7777 {
+            return Err(ServiceError::invalid(format!(
+                "invalid permissions {:o}",
+                req.mode
+            )));
+        }
+        let fs = self.fs(session)?;
+        let paths = paths
+            .iter()
+            .map(|p| check_path(p))
+            .collect::<ServiceResult<Vec<_>>>()?;
+        let root = |p: &RemotePath| p.is_absolute() && p.normalize().parent().is_none();
+        if req.recursive && paths.iter().any(root) {
+            return Err(ServiceError::invalid(
+                "refusing to change the whole root directory",
+            ));
+        }
+        let chmod = Chmod {
+            mode: req.mode,
+            keep_special: req.keep_special,
+            recursive: req.recursive,
+            dirs_executable: req.dirs_executable,
+        };
+        let report = chmod_all(&*fs, &paths, chmod).await?;
+        Ok(ChmodReportDto {
+            changed: report.changed,
+            skipped: report.skipped,
+            failed: report.failed,
+            first_error: report.first_error.map(|e| e.to_string()),
+        })
     }
 
     /// Start copying `sources` into `dest_dir`. Returns the transfer id; all

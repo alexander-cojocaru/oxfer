@@ -5,6 +5,21 @@ export const LOCAL_SESSION: SessionId = 'local';
 
 export type EntryKind = 'file' | 'dir' | 'symlink' | 'other';
 
+export interface Chmod {
+  mode: number;
+  /** Keep each entry's setuid, setgid and sticky bits. */
+  keepSpecial: boolean;
+  recursive: boolean;
+  dirsExecutable: boolean;
+}
+
+export interface ChmodReport {
+  changed: number;
+  skipped: number;
+  failed: number;
+  firstError: string | null;
+}
+
 export interface Entry {
   name: string;
   path: string;

@@ -151,6 +151,18 @@ impl RemoteFs for SftpFs {
         r.map_err(|e| map_err(e, path))
     }
 
+    async fn set_permissions(&self, path: &RemotePath, mode: u32) -> Result<()> {
+        // Only the permissions are sent; size, owner and times stay untouched.
+        let attrs = Metadata {
+            permissions: Some(mode & 0o7777),
+            ..Metadata::empty()
+        };
+        self.sftp
+            .set_metadata(path.as_str(), attrs)
+            .await
+            .map_err(|e| map_err(e, path))
+    }
+
     async fn rename(&self, from: &RemotePath, to: &RemotePath) -> Result<()> {
         self.sftp
             .rename(from.as_str(), to.as_str())

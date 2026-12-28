@@ -126,6 +126,15 @@ impl RemoteFs for LocalFs {
         r.map_err(|e| map_err(e, path))
     }
 
+    #[cfg(unix)]
+    async fn set_permissions(&self, path: &RemotePath, mode: u32) -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let permissions = std::fs::Permissions::from_mode(mode & 0o7777);
+        tokio::fs::set_permissions(path.as_str(), permissions)
+            .await
+            .map_err(|e| map_err(e, path))
+    }
+
     async fn rename(&self, from: &RemotePath, to: &RemotePath) -> Result<()> {
         tokio::fs::rename(Path::new(from.as_str()), Path::new(to.as_str()))
             .await

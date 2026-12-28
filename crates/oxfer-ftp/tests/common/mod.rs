@@ -332,6 +332,24 @@ async fn session(
                 Ok(()) => reply(&mut w, "250 removed").await,
                 Err(_) => reply(&mut w, "550 Remove directory operation failed.").await,
             },
+            #[cfg(unix)]
+            "SITE" => {
+                use std::os::unix::fs::PermissionsExt;
+                let mut parts = arg.splitn(3, ' ');
+                let done = match (parts.next(), parts.next(), parts.next()) {
+                    (Some("CHMOD"), Some(mode), Some(path)) => u32::from_str_radix(mode, 8)
+                        .is_ok_and(|m| {
+                            let m = std::fs::Permissions::from_mode(m);
+                            std::fs::set_permissions(host_path(&root, path), m).is_ok()
+                        }),
+                    _ => false,
+                };
+                if done {
+                    reply(&mut w, "200 SITE CHMOD ok").await
+                } else {
+                    reply(&mut w, "550 SITE CHMOD failed.").await
+                }
+            }
             "RNFR" => {
                 let p = host_path(&root, arg);
                 if p.exists() {

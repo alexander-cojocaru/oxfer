@@ -7,10 +7,10 @@ use std::sync::Arc;
 
 use oxfer_config::{Config, KeyringStore};
 use oxfer_gui::service::{
-    ConnectEnv, ConnectRequest, CredentialDto, EntryDto, EventSink, FilePreview, ProfileDto,
-    ProfileStore, PromptAnswer, PromptBroker, PromptEvent, Prompter, SecretString, ServiceError,
-    SessionInfo, SessionManager, TerminalEvent, TerminalSink, TransferEvent, TransferRequest,
-    TunnelInfo, TunnelRequest, VncInfo, VncSink,
+    ChmodDto, ChmodReportDto, ConnectEnv, ConnectRequest, CredentialDto, EntryDto, EventSink,
+    FilePreview, ProfileDto, ProfileStore, PromptAnswer, PromptBroker, PromptEvent, Prompter,
+    SecretString, ServiceError, SessionInfo, SessionManager, TerminalEvent, TerminalSink,
+    TransferEvent, TransferRequest, TunnelInfo, TunnelRequest, VncInfo, VncSink,
 };
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -170,6 +170,16 @@ async fn rename(
     to: String,
 ) -> CmdResult<()> {
     state.svc.rename(&session, &from, &to).await
+}
+
+#[tauri::command]
+async fn set_permissions(
+    state: State<'_, AppState>,
+    session: String,
+    paths: Vec<String>,
+    chmod: ChmodDto,
+) -> CmdResult<ChmodReportDto> {
+    state.svc.set_permissions(&session, &paths, chmod).await
 }
 
 #[tauri::command]
@@ -489,6 +499,7 @@ fn main() {
             mkdir,
             rename,
             delete,
+            set_permissions,
             start_transfer,
             pause_transfer,
             resume_transfer,
