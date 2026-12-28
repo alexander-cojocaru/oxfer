@@ -152,6 +152,11 @@ async fn file_operations_roundtrip() {
         "hello world!!"
     );
 
+    // permissions; size and content stay
+    fs.set_permissions(&file, 0o604).await.unwrap();
+    let e = fs.stat(&file).await.unwrap();
+    assert_eq!((e.permissions, e.size), (Some(0o604), 13));
+
     // mkdir / rename / remove
     let dir = work.join("sub");
     fs.mkdir(&dir).await.unwrap();

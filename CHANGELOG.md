@@ -5,6 +5,8 @@ shown in the desktop app (version number in the status bar).
 
 ## Unreleased
 
+- Permissions can be changed from the right-click menu, for one or several
+  files and, if wanted, for everything inside folders.
 - Keyboard shortcuts come in two layouts, like the macOS Finder or like the
   Windows Explorer. The layout follows the system and can be switched under
   "Shortcuts" in the status bar (F1).

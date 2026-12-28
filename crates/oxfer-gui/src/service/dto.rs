@@ -5,6 +5,25 @@ use std::time::UNIX_EPOCH;
 use oxfer_core::{Entry, EntryKind};
 use serde::{Deserialize, Serialize};
 
+/// A permission change requested by the UI.
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChmodDto {
+    pub mode: u32,
+    pub keep_special: bool,
+    pub recursive: bool,
+    pub dirs_executable: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChmodReportDto {
+    pub changed: u64,
+    pub skipped: u64,
+    pub failed: u64,
+    pub first_error: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum EntryKindDto {

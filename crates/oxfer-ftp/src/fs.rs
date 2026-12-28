@@ -286,6 +286,17 @@ impl RemoteFs for FtpFs {
         res.map_err(|e| map_err(e, path, Plain::Denied))
     }
 
+    async fn set_permissions(&self, path: &RemotePath, mode: u32) -> Result<()> {
+        // Not part of the FTP standard, but most Unix servers have it.
+        let command = format!("CHMOD {:o} {}", mode & 0o7777, path.as_str());
+        let mut st = self.state.lock().await;
+        match st.ftp.site(command).await {
+            Ok(_) => Ok(()),
+            Err(e) if is_unsupported(&e) => Err(Error::Unsupported("changing permissions")),
+            Err(e) => Err(map_err(e, path, Plain::Denied)),
+        }
+    }
+
     async fn rename(&self, from: &RemotePath, to: &RemotePath) -> Result<()> {
         self.state
             .lock()

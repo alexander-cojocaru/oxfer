@@ -8,9 +8,9 @@ use std::time::Duration;
 use oxfer_config::MemoryStore;
 use oxfer_core::LocalFs;
 use oxfer_gui::service::{
-    AuthDto, ConflictChoice, ConnectEnv, ConnectRequest, CredentialDto, EntryKindDto, EventSink,
-    HostKeyChoice, OverwriteDto, ProfileDto, ProfileStore, Prompt, PromptAnswer, PromptBroker,
-    PromptEvent, ProtocolDto, QuickAuth, QuickConnect, ScriptedPrompter, SecretKind,
+    AuthDto, ChmodDto, ConflictChoice, ConnectEnv, ConnectRequest, CredentialDto, EntryKindDto,
+    EventSink, HostKeyChoice, OverwriteDto, ProfileDto, ProfileStore, Prompt, PromptAnswer,
+    PromptBroker, PromptEvent, ProtocolDto, QuickAuth, QuickConnect, ScriptedPrompter, SecretKind,
     SessionManager, TerminalEvent, TerminalSink, TransferEvent, TransferOptionsDto,
     TransferRequest, LOCAL_SESSION,
 };
@@ -196,6 +196,25 @@ async fn file_operations() {
         svc.delete(&f.remote, &["/".into()]).await.unwrap_err().code,
         "invalid"
     );
+    // permissions, only ever inside the temporary directory of this test
+    let chmod = |mode, recursive| ChmodDto {
+        mode,
+        keep_special: true,
+        recursive,
+        dirs_executable: true,
+    };
+    let target = [f.p("src/new")];
+    let report = svc
+        .set_permissions(&f.remote, &target, chmod(0o755, true))
+        .await
+        .unwrap();
+    assert_eq!(report.failed, 0);
+    assert!(report.changed >= 1);
+    let e = svc
+        .set_permissions(&f.remote, &target, chmod(0o10000, false))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "invalid");
 
     // sessions
     assert_eq!(

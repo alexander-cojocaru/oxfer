@@ -49,6 +49,10 @@ pub trait RemoteFs: Send + Sync {
     /// Remove a file or an empty directory.
     async fn remove(&self, path: &RemotePath) -> Result<()>;
     async fn rename(&self, from: &RemotePath, to: &RemotePath) -> Result<()>;
+    /// Set the Unix permission bits (`mode & 0o7777`). Follows symlinks.
+    async fn set_permissions(&self, _path: &RemotePath, _mode: u32) -> Result<()> {
+        Err(Error::Unsupported("changing permissions"))
+    }
     /// Start an interactive shell of `cols` x `rows` characters on the server.
     async fn open_shell(&self, _cols: u32, _rows: u32) -> Result<Shell> {
         Err(Error::Unsupported("remote shell"))
