@@ -110,4 +110,22 @@ describe('transfer reducer', () => {
     expect(s.byId[1].status).toBe('failed');
     expect(s.byId[1].log[0].message).toBe('not found');
   });
+
+  it('forgets finished jobs, so long transfers stay cheap', () => {
+    let s = emptyQueue;
+    for (const ev of [
+      { type: 'planned', transferId: 1, files: 2, bytes: 20, skipped: [] },
+      { type: 'started', transferId: 1, jobId: 0, src: '/a', dst: '/b', size: 10 },
+      { type: 'progress', transferId: 1, jobId: 0, done: 10, total: 10 },
+      { type: 'finished', transferId: 1, jobId: 0, bytes: 10 },
+      { type: 'started', transferId: 1, jobId: 1, src: '/c', dst: '/d', size: 10 },
+      { type: 'skipped', transferId: 1, jobId: 1, path: '/c', reason: 'exists' },
+    ] as const) {
+      s = reduceTransfers(s, ev as never, 0);
+    }
+    expect(s.byId[1].progress).toEqual({});
+    expect(s.byId[1].sizes).toEqual({});
+    expect(s.byId[1].bytesDone).toBe(10);
+    expect(s.byId[1].bytesSkipped).toBe(10);
+  });
 });

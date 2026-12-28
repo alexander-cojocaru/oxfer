@@ -3733,7 +3733,7 @@ dependencies = [
 
 [[package]]
 name = "oxfer-cli"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "anyhow",
  "clap",
@@ -3761,7 +3761,7 @@ dependencies = [
 
 [[package]]
 name = "oxfer-config"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "base64 0.22.1",
  "directories 5.0.1",
@@ -3780,7 +3780,7 @@ dependencies = [
 
 [[package]]
 name = "oxfer-core"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "async-trait",
  "globset",
@@ -3794,7 +3794,7 @@ dependencies = [
 
 [[package]]
 name = "oxfer-ftp"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "async-trait",
  "oxfer-core",
@@ -3811,7 +3811,7 @@ dependencies = [
 
 [[package]]
 name = "oxfer-gui"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3836,7 +3836,7 @@ dependencies = [
 
 [[package]]
 name = "oxfer-sftp"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "async-trait",
  "oxfer-core",
@@ -3851,11 +3851,11 @@ dependencies = [
 
 [[package]]
 name = "oxfer-testutil"
-version = "0.8.4"
+version = "0.8.5"
 
 [[package]]
 name = "oxfer-vnc"
-version = "0.8.4"
+version = "0.8.5"
 dependencies = [
  "aes",
  "des",

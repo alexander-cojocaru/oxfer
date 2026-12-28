@@ -35,6 +35,23 @@ function setup(n = 5, selection: Selection = emptySelection) {
 const last = (fn: ReturnType<typeof vi.fn>) => fn.mock.calls[fn.mock.calls.length - 1][0] as Selection;
 
 describe('FileList', () => {
+  it('starts another directory at the top, or at the focused entry', async () => {
+    const { rerender, props } = setup(200);
+    const grid = screen.getByRole('grid');
+    grid.scrollTop = 1000;
+    await rerender({ ...props, location: 's:/a' });
+    expect(grid.scrollTop).toBe(0);
+
+    grid.scrollTop = 1000;
+    await rerender({ ...props, location: 's:/a', entries: [...props.entries] });
+    expect(grid.scrollTop).toBe(1000); // a refresh keeps the position
+
+    const focus = '/d/file100.txt';
+    await rerender({ ...props, location: 's:/b', selection: { selected: new Set([focus]), anchor: focus, focus } });
+    expect(grid.scrollTop).toBeGreaterThan(0);
+    expect(screen.getByText('file100.txt')).toBeTruthy();
+  });
+
   it('renders an accessible grid and virtualizes large lists', () => {
     setup(10_000);
     const grid = screen.getByRole('grid', { name: 'test list' });
