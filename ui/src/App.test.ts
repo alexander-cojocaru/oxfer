@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import App from './App.svelte';
 import { api } from './lib/api';
-import type { PromptEvent, TransferEvent } from './lib/types';
+import type { Profile, PromptEvent, TransferEvent } from './lib/types';
 
 let transferCb: ((e: TransferEvent) => void) | undefined;
 let promptCb: ((e: PromptEvent) => void) | undefined;
@@ -18,6 +18,7 @@ vi.mock('./lib/api', () => ({
     ]),
     startTransfer: vi.fn().mockResolvedValue(1),
     connect: vi.fn().mockResolvedValue({ id: 's1', label: 'web', protocol: 'sftp', home: '/srv' }),
+    cancelConnect: vi.fn().mockResolvedValue(undefined),
     readPreview: vi.fn().mockResolvedValue({ content: 'hello world\nline 2', binary: false, truncated: false, size: 18 }),
     openInEditor: vi.fn().mockResolvedValue('/home/u/notes.txt'),
     answerPrompt: vi.fn().mockResolvedValue(undefined),
@@ -33,6 +34,18 @@ vi.mock('./lib/api', () => ({
   },
   errorMessage: (e: unknown) => String(e),
 }));
+
+const web: Profile = {
+  name: 'web',
+  protocol: 'sftp',
+  host: 'web.example.com',
+  port: null,
+  user: 'bob',
+  auth: { method: 'agent' },
+  remoteDir: null,
+  group: null,
+  credential: null,
+};
 
 describe('App (smoke)', () => {
   it('mounts both panes, reacts to events and prompts', async () => {
@@ -118,19 +131,7 @@ describe('App (smoke)', () => {
   });
 
   it('connecting to an open server switches to its session instead of opening another', async () => {
-    vi.mocked(api.listProfiles).mockResolvedValueOnce([
-      {
-        name: 'web',
-        protocol: 'sftp',
-        host: 'web.example.com',
-        port: null,
-        user: 'bob',
-        auth: { method: 'agent' },
-        remoteDir: null,
-        group: null,
-        credential: null,
-      },
-    ]);
+    vi.mocked(api.listProfiles).mockResolvedValueOnce([web]);
     render(App);
     const connectWeb = await screen.findByRole('button', { name: 'Connect web' });
     await fireEvent.click(connectWeb);
@@ -141,5 +142,21 @@ describe('App (smoke)', () => {
     expect(api.connect).toHaveBeenCalledTimes(2);
     // still one entry under "Connections"
     expect(screen.getAllByRole('button', { name: 'Disconnect web' })).toHaveLength(1);
+  });
+
+  it('a profile connection can be cancelled from the sidebar', async () => {
+    vi.mocked(api.listProfiles).mockResolvedValueOnce([web]);
+    let fail: (e: unknown) => void = () => {};
+    vi.mocked(api.connect).mockClear();
+    vi.mocked(api.connect).mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+    render(App);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Connect web' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Cancel connecting to web' }));
+    expect(api.cancelConnect).toHaveBeenCalledWith(vi.mocked(api.connect).mock.calls[0][1]);
+
+    fail({ code: 'cancelled', message: 'cancelled by user' });
+    expect((await screen.findAllByText('Connection to web cancelled')).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: 'Cancel connecting to web' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Connect web' })).toBeEnabled();
   });
 });

@@ -9,6 +9,7 @@ use oxfer_core::transfer::{Control, Job, Plan, Transfer};
 use oxfer_core::{remove_all, LocalFs, RemoteFs, RemotePath, ShellControl};
 use tokio_util::sync::CancellationToken;
 
+use super::attempt::Attempts;
 use super::connect::{self, ConnectEnv, ConnectRequest};
 use super::dto::{EntryDto, ProtocolDto, SessionInfo};
 use super::editor::{self, FilePreview, Opener};
@@ -69,6 +70,8 @@ pub struct SessionManager {
     opener: RwLock<Opener>,
     /// Servers a connection is currently being opened to.
     connecting: Mutex<std::collections::HashSet<String>>,
+    /// Connections being opened that can be cancelled.
+    attempts: Attempts,
     /// Remote files open in an editor: (session, path) -> local copy.
     edits: Mutex<HashMap<(String, String), PathBuf>>,
     next_edit: AtomicU64,
@@ -136,6 +139,7 @@ impl SessionManager {
             env,
             opener: RwLock::new(editor::system_opener()),
             connecting: Mutex::new(Default::default()),
+            attempts: Attempts::default(),
             edits: Mutex::new(HashMap::new()),
             next_edit: AtomicU64::new(1),
             terminals: Mutex::new(HashMap::new()),
@@ -339,6 +343,25 @@ impl SessionManager {
         Ok(self.add_session_with_keys(c.fs, &c.label, c.protocol, &home, keys))
     }
 
+    /// [`connect`](Self::connect) that [`cancel_connect`](Self::cancel_connect)
+    /// can stop. The caller chooses `attempt`, unique among running attempts.
+    pub async fn connect_attempt(
+        &self,
+        attempt: u64,
+        req: ConnectRequest,
+        prompter: Arc<dyn Prompter>,
+    ) -> ServiceResult<SessionInfo> {
+        self.attempts
+            .run(attempt, prompter, |p| self.connect(req, p))
+            .await
+    }
+
+    /// Stop connecting: the attempt fails with `cancelled` and its open
+    /// question, if any, is closed. Does nothing if it is already over.
+    pub fn cancel_connect(&self, attempt: u64) {
+        self.attempts.cancel(attempt)
+    }
+
     /// Close a session. Running transfers keep their own reference and finish.
     pub fn disconnect(&self, session: &str) -> ServiceResult<()> {
         if session == LOCAL_SESSION {
@@ -426,14 +449,20 @@ impl SessionManager {
     }
 
     /// Open a remote screen (a VNC profile or quick connect). Screen
-    /// messages go to `sink`; returns the screen's id.
+    /// messages go to `sink`; returns the screen's id. Can be stopped with
+    /// [`cancel_connect`](Self::cancel_connect) while connecting.
     pub async fn vnc_open(
         &self,
+        attempt: u64,
         request: ConnectRequest,
         prompter: Arc<dyn Prompter>,
         sink: Arc<dyn VncSink>,
     ) -> ServiceResult<VncInfo> {
-        self.vnc.open(&self.profiles, request, prompter, sink).await
+        self.attempts
+            .run(attempt, prompter, |p| {
+                self.vnc.open(&self.profiles, request, p, sink)
+            })
+            .await
     }
 
     pub fn vnc_key(&self, id: u64, keysym: u32, down: bool) -> ServiceResult<()> {

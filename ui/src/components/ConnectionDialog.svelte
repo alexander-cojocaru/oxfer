@@ -1,6 +1,7 @@
 <script lang="ts">
   import Modal from './Modal.svelte';
   import { api, errorMessage } from '../lib/api';
+  import { isCancelled, newAttempt } from '../lib/attempt';
   import { t } from '../lib/i18n';
   import type { AuthDto, ConnectRequest, Credential, Profile, QuickAuth, RemoteProtocol, SessionInfo } from '../lib/types';
 
@@ -68,6 +69,8 @@
   let insecureTls = $state(false);
   let saveAsProfile = $state(false);
   let busy = $state(false);
+  // Set while connecting, the part of `busy` that can be cancelled.
+  let attempt = $state<number | null>(null);
   let error = $state<string | null>(null);
 
   const isSftp = $derived(protocol === 'sftp');
@@ -141,6 +144,17 @@
     };
   }
 
+  function connect(request: ConnectRequest): Promise<SessionInfo> {
+    attempt = newAttempt();
+    return api.connect(request, attempt);
+  }
+
+  // Stops connecting and keeps the form open; closes it otherwise.
+  function cancel() {
+    if (attempt !== null) api.cancelConnect(attempt).catch((e) => (error = errorMessage(e)));
+    else if (!busy) onclose();
+  }
+
   async function submit(e: Event) {
     e.preventDefault();
     if (!valid || busy) return;
@@ -165,7 +179,7 @@
         if (isVnc) {
           onvnc?.({ kind: 'profile', name: saved.name }, saved.name);
         } else {
-          onconnected?.(await api.connect({ kind: 'profile', name: saved.name }));
+          onconnected?.(await connect({ kind: 'profile', name: saved.name }));
         }
       } else if (isVnc) {
         const who = usesCredential ? credential : user.trim();
@@ -183,7 +197,7 @@
           who && !usesCredential ? `${who}@${host.trim()}` : host.trim(),
         );
       } else {
-        const s = await api.connect({
+        const s = await connect({
           kind: 'quick',
           protocol,
           host: host.trim(),
@@ -200,9 +214,10 @@
       }
       onclose();
     } catch (err) {
-      error = errorMessage(err);
+      if (!isCancelled(err)) error = errorMessage(err);
     } finally {
       busy = false;
+      attempt = null;
       password = '';
       vncPassword = '';
     }
@@ -211,7 +226,7 @@
   const title = $derived(mode === 'quick' ? t('quickConnect') : isCopy ? t('duplicateProfile') : initial ? t('editProfile') : t('newProfile'));
 </script>
 
-<Modal {title} onclose={busy ? undefined : onclose} width={520}>
+<Modal {title} onclose={cancel} width={520}>
   <form id="connection-form" class="grid" onsubmit={submit} aria-busy={busy}>
     {#if saving}
       <label class="field wide">
@@ -341,7 +356,7 @@
     {/if}
   </form>
   {#snippet footer()}
-    <button type="button" class="btn" onclick={onclose} disabled={busy}>{t('cancel')}</button>
+    <button type="button" class="btn" onclick={cancel} disabled={busy && attempt === null}>{t('cancel')}</button>
     <button type="submit" form="connection-form" class="btn primary" disabled={!valid || busy}>
       {busy ? t('connecting') : mode === 'profile' ? t('save') : t('connect')}
     </button>

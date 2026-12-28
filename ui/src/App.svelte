@@ -14,6 +14,7 @@
   import Toasts from './components/Toasts.svelte';
   import TransferQueue from './components/TransferQueue.svelte';
   import { api } from './lib/api';
+  import { isCancelled, newAttempt } from './lib/attempt';
   import { groupNames } from './lib/profiles';
   import { app } from './lib/state.svelte';
   import { formatSpeed } from './lib/format';
@@ -37,7 +38,7 @@
   let activeSide = $state<Side>('left');
   let sidebarOpen = $state(true);
   let queueOpen = $state(true);
-  let connecting = $state<string | null>(null);
+  let connecting = $state<{ name: string; attempt: number } | null>(null);
   let dialog = $state<
     | { mode: 'quick' }
     | { mode: 'profile'; profile: Profile | null; duplicate?: boolean }
@@ -152,29 +153,36 @@
       openVnc({ kind: 'profile', name: p.name }, p.name);
       return;
     }
-    connecting = p.name;
+    const s = await openSession(p);
+    if (s) onconnected(s);
+  }
+
+  // Failures are reported here; `null` then.
+  async function openSession(p: Profile): Promise<SessionInfo | null> {
+    const attempt = newAttempt();
+    connecting = { name: p.name, attempt };
     try {
-      onconnected(await api.connect({ kind: 'profile', name: p.name }));
+      return await api.connect({ kind: 'profile', name: p.name }, attempt);
     } catch (e) {
-      app.error(e);
+      if (isCancelled(e)) app.toast('info', t('connectCancelled', { name: p.name }));
+      else app.error(e);
+      return null;
     } finally {
       connecting = null;
     }
   }
 
+  function cancelConnect() {
+    if (connecting) api.cancelConnect(connecting.attempt).catch((e) => app.error(e));
+  }
+
   // Connects first (or reuses the open session for that server), then opens a shell.
   async function profileTerminal(p: Profile) {
     if (connecting) return;
-    connecting = p.name;
-    try {
-      const s = await api.connect({ kind: 'profile', name: p.name });
-      onconnected(s);
-      terminal = s;
-    } catch (e) {
-      app.error(e);
-    } finally {
-      connecting = null;
-    }
+    const s = await openSession(p);
+    if (!s) return;
+    onconnected(s);
+    terminal = s;
   }
 
   async function disconnect(s: SessionInfo) {
@@ -317,7 +325,8 @@
 
   {#if sidebarOpen}
     <Sidebar
-      {connecting}
+      connecting={connecting?.name ?? null}
+      oncancelconnect={cancelConnect}
       onconnectprofile={connectProfile}
       onnewprofile={() => (dialog = { mode: 'profile', profile: null })}
       oneditprofile={(p) => (dialog = { mode: 'profile', profile: p })}

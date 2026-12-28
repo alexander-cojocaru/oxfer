@@ -2,6 +2,7 @@
 //! types: interactive questions go through [`Prompter`], progress through
 //! [`EventSink`], so everything here can be tested headlessly.
 
+mod attempt;
 mod connect;
 mod dto;
 mod editor;

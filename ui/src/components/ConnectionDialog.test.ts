@@ -7,6 +7,7 @@ import { api } from '../lib/api';
 vi.mock('../lib/api', () => ({
   api: {
     connect: vi.fn(),
+    cancelConnect: vi.fn(),
     saveProfile: vi.fn(),
     setVncPassword: vi.fn(),
     hasVncPassword: vi.fn(),
@@ -41,18 +42,21 @@ describe('ConnectionDialog', () => {
     await user.type(screen.getByLabelText('Password'), 'secret');
     await user.click(connect);
 
-    expect(mocked.connect).toHaveBeenCalledWith({
-      kind: 'quick',
-      protocol: 'sftp',
-      host: 'example.com',
-      port: 2222,
-      user: 'bob',
-      auth: 'auto',
-      password: 'secret',
-      keyPath: null,
-      remoteDir: null,
-      insecureTls: false,
-    });
+    expect(mocked.connect).toHaveBeenCalledWith(
+      {
+        kind: 'quick',
+        protocol: 'sftp',
+        host: 'example.com',
+        port: 2222,
+        user: 'bob',
+        auth: 'auto',
+        password: 'secret',
+        keyPath: null,
+        remoteDir: null,
+        insecureTls: false,
+      },
+      expect.any(Number),
+    );
     expect(onconnected).toHaveBeenCalledWith(session);
     expect(onclose).toHaveBeenCalled();
     expect(mocked.saveProfile).not.toHaveBeenCalled();
@@ -183,6 +187,31 @@ describe('ConnectionDialog', () => {
     await user.type(host, '10.0.0.2');
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(mocked.saveProfile).toHaveBeenCalledWith(null, { ...profile, name: 'web copy', host: '10.0.0.2' }, null, 'web');
+  });
+});
+
+describe('ConnectionDialog while connecting', () => {
+  it('Cancel stops the attempt and keeps the form; a second Cancel closes it', async () => {
+    const user = userEvent.setup();
+    let fail: (e: unknown) => void = () => {};
+    mocked.connect.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    mocked.cancelConnect.mockImplementation(async () => fail({ code: 'cancelled', message: 'cancelled by user' }));
+    const onclose = vi.fn();
+    render(ConnectionDialog, { props: { mode: 'quick', onclose } });
+    await user.type(screen.getByLabelText('Host'), 'example.com');
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
+    expect(screen.getByRole('button', { name: 'Connecting…' })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(mocked.cancelConnect).toHaveBeenCalledWith(mocked.connect.mock.calls[0][1]);
+    expect(await screen.findByRole('button', { name: 'Connect' })).toBeEnabled();
+    expect(screen.getByLabelText('Host')).toHaveValue('example.com');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(onclose).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onclose).toHaveBeenCalled();
+    expect(mocked.cancelConnect).toHaveBeenCalledTimes(1);
   });
 });
 

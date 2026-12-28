@@ -34,6 +34,7 @@ function renderSidebar() {
   render(Sidebar, {
     props: {
       connecting: null,
+      oncancelconnect: vi.fn(),
       onconnectprofile,
       onnewprofile: vi.fn(),
       oneditprofile,
