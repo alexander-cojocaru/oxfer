@@ -10,6 +10,11 @@ shown in the desktop app (version number in the status bar).
 - "Open screen (VNC)" of an SFTP profile now goes through its SSH connection,
   so the screen is encrypted. VNC profiles can do the same with "Connect
   through SSH".
+
+## 0.8.5 - 2026-12-28
+
+- The preview can show the start or the end of a file. Log files open at the
+  end, so the newest lines are visible; long files show their last megabyte.
 - A lost SFTP connection (after sleep or a network change) is noticed within
   about a minute and opened again on the next action in the desktop app.
 - Transfers with thousands of files no longer freeze the window.

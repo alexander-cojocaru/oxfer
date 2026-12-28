@@ -15,7 +15,7 @@ use tokio::io::AsyncReadExt;
 
 use super::error::{ServiceError, ServiceResult};
 
-/// Bytes read for a preview; longer files are cut off.
+/// Bytes shown in a preview; longer files are cut off.
 pub const PREVIEW_LIMIT: usize = 1024 * 1024;
 /// Largest remote file opened in an editor.
 pub const EDIT_LIMIT: u64 = 64 * 1024 * 1024;
@@ -28,7 +28,7 @@ pub struct FilePreview {
     /// `None` for binary files.
     pub content: Option<String>,
     pub binary: bool,
-    /// Only the first [`PREVIEW_LIMIT`] bytes are included.
+    /// Only [`PREVIEW_LIMIT`] bytes are included: the first or the last ones.
     pub truncated: bool,
     pub size: u64,
 }
@@ -36,22 +36,46 @@ pub struct FilePreview {
 pub(crate) async fn read_preview(
     fs: &dyn RemoteFs,
     path: &RemotePath,
+    from_end: bool,
 ) -> ServiceResult<FilePreview> {
     let entry = fs.stat(path).await?;
     if entry.is_dir() {
         return Err(ServiceError::invalid(format!("{path} is a directory")));
     }
-    let mut buf = Vec::with_capacity((entry.size as usize).min(PREVIEW_LIMIT + 1));
+    // One byte more than shown tells whether something was cut off. At the
+    // end of a file it also tells whether the cut falls between two lines.
+    let limit = PREVIEW_LIMIT as u64 + 1;
+    let offset = if from_end {
+        entry.size.saturating_sub(limit)
+    } else {
+        0
+    };
+    let mut buf = Vec::with_capacity(entry.size.min(limit) as usize);
     {
-        let reader = fs.open_read(path, 0).await?;
-        reader
-            .take(PREVIEW_LIMIT as u64 + 1)
-            .read_to_end(&mut buf)
-            .await?;
+        let reader = fs.open_read(path, offset).await?;
+        reader.take(limit).read_to_end(&mut buf).await?;
     }
-    let truncated = buf.len() > PREVIEW_LIMIT;
-    buf.truncate(PREVIEW_LIMIT);
+    let truncated = offset > 0 || buf.len() > PREVIEW_LIMIT;
+    if !from_end {
+        buf.truncate(PREVIEW_LIMIT);
+    } else if truncated {
+        trim_start(&mut buf);
+    }
     Ok(decode(buf, truncated, entry.size))
+}
+
+/// Drop the line cut in half at the start of the end of a file. `buf` starts
+/// with the last byte that is not shown.
+fn trim_start(buf: &mut Vec<u8>) {
+    let cut = match buf.iter().position(|&b| b == b'\n') {
+        Some(newline) if newline + 1 < buf.len() => newline + 1,
+        // A single long line: keep it, but do not split a character.
+        _ => {
+            let split = buf.iter().skip(1).take_while(|&&b| b & 0xc0 == 0x80);
+            1 + split.count()
+        }
+    };
+    buf.drain(..cut.min(buf.len()));
 }
 
 /// UTF-8 text (invalid sequences replaced), or `binary` if it does not look
@@ -182,6 +206,23 @@ mod tests {
         let p = decode(buf, true, 1000);
         assert_eq!(p.content.as_deref(), Some("a"));
         assert!(p.truncated);
+    }
+
+    #[test]
+    fn the_end_starts_with_a_whole_line() {
+        let trimmed = |text: &str| {
+            let mut buf = text.as_bytes().to_vec();
+            trim_start(&mut buf);
+            buf
+        };
+        assert_eq!(trimmed("ab\ncd\n"), b"cd\n");
+        // the byte before the cut is a newline: nothing is lost
+        assert_eq!(trimmed("\ncd\nef"), b"cd\nef");
+        assert_eq!(trimmed("abcd\n"), b"bcd\n");
+        // cut in the middle of 'é'
+        let mut buf = "éxy".as_bytes().to_vec();
+        trim_start(&mut buf);
+        assert_eq!(buf, b"xy");
     }
 
     #[test]
