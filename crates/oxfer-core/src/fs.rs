@@ -53,4 +53,9 @@ pub trait RemoteFs: Send + Sync {
     async fn open_shell(&self, _cols: u32, _rows: u32) -> Result<Shell> {
         Err(Error::Unsupported("remote shell"))
     }
+    /// Whether the connection is known to be gone, so that nothing else can
+    /// succeed and the caller has to connect again.
+    fn is_closed(&self) -> bool {
+        false
+    }
 }

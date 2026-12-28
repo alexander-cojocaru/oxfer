@@ -13,6 +13,7 @@
 </script>
 
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Icon from './Icon.svelte';
   import { formatBytes, formatDate } from '../lib/format';
   import type { SortKey, SortSpec } from '../lib/files';
@@ -41,6 +42,7 @@
     selection,
     sort,
     label,
+    location = '',
     loading = false,
     emptyText,
     onselectionchange,
@@ -56,6 +58,8 @@
     selection: Selection;
     sort: SortSpec;
     label: string;
+    /** Identifies the shown directory; a change resets the scroll position. */
+    location?: string;
     loading?: boolean;
     emptyText: string;
     onselectionchange: (s: Selection) => void;
@@ -96,6 +100,19 @@
     else if (top + ROW > viewport.scrollTop + h) viewport.scrollTop = top + ROW - h;
     scrollTop = viewport.scrollTop;
   }
+
+  let shownLocation = '';
+  $effect(() => {
+    // another directory starts at the top, or at the entry it was opened on
+    const next = location;
+    untrack(() => {
+      if (!viewport || next === shownLocation) return;
+      shownLocation = next;
+      viewport.scrollTop = 0;
+      scrollTop = 0;
+      ensureVisible(focusIndex);
+    });
+  });
 
   function isToggle(e: MouseEvent | KeyboardEvent) {
     return e.ctrlKey || e.metaKey;

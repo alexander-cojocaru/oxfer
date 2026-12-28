@@ -322,8 +322,9 @@ async fn read_preview(
     state: State<'_, AppState>,
     session: String,
     path: String,
+    from_end: bool,
 ) -> CmdResult<FilePreview> {
-    state.svc.read_preview(&session, &path).await
+    state.svc.read_preview(&session, &path, from_end).await
 }
 
 #[tauri::command]

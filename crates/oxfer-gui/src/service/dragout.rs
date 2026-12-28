@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use oxfer_core::{EntryKind, RemoteFs, RemotePath};
+use oxfer_core::{EntryKind, RemotePath};
 use oxfer_dragout::{safe_name, Item, Payload, Promise, TreeEntry};
 use tokio::runtime::Handle;
 
@@ -18,7 +18,6 @@ use super::transfers::{OverwriteDto, TransferOptionsDto, TransferRequest};
 /// Remote files being dragged; [`Promise`]'s methods block their caller.
 struct Remote {
     svc: Arc<SessionManager>,
-    fs: Arc<dyn RemoteFs>,
     session: String,
     paths: Vec<RemotePath>,
     items: Vec<Item>,
@@ -33,13 +32,18 @@ impl Promise for Remote {
 
     fn tree(&self) -> io::Result<Vec<TreeEntry>> {
         self.runtime.block_on(async {
+            let fs = self
+                .svc
+                .live_fs(&self.session)
+                .await
+                .map_err(io::Error::other)?;
             let mut out = Vec::new();
             // Depth first, so folders are listed before their contents.
             let mut todo: Vec<(RemotePath, TreeEntry)> = Vec::new();
             for (path, item) in self.paths.iter().zip(&self.items).rev() {
                 let size = match item.is_dir {
                     true => 0,
-                    false => self.fs.stat(path).await.map_err(io::Error::other)?.size,
+                    false => fs.stat(path).await.map_err(io::Error::other)?.size,
                 };
                 let entry = TreeEntry {
                     path: vec![item.name.clone()],
@@ -50,7 +54,7 @@ impl Promise for Remote {
             }
             while let Some((path, entry)) = todo.pop() {
                 if entry.is_dir {
-                    let children = self.fs.list(&path).await.map_err(io::Error::other)?;
+                    let children = fs.list(&path).await.map_err(io::Error::other)?;
                     for child in children.iter().rev() {
                         // Like the transfer: no links, nothing that could
                         // end up outside the target.
@@ -91,6 +95,8 @@ impl Promise for Remote {
             // The target folder is new and empty.
             options: TransferOptionsDto {
                 overwrite: OverwriteDto::Overwrite,
+                // As many files at once as the window starts with.
+                concurrency: Some(8),
                 ..Default::default()
             },
         };
@@ -128,7 +134,7 @@ impl SessionManager {
         if session == LOCAL_SESSION {
             return Ok(Payload::Files(paths.iter().map(PathBuf::from).collect()));
         }
-        let fs = self.fs(session)?;
+        let fs = self.live_fs(session).await?;
         let mut items = Vec::new();
         let mut remote = Vec::new();
         for path in paths {
@@ -143,7 +149,6 @@ impl SessionManager {
         }
         Ok(Payload::Promise(Arc::new(Remote {
             svc: self.clone(),
-            fs,
             session: session.to_string(),
             paths: remote,
             items,

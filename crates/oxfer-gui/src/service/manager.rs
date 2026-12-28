@@ -31,6 +31,16 @@ struct Session {
     info: SessionInfo,
     /// Server keys this session answers for (see `connect::server_key`).
     keys: Vec<String>,
+    /// How to connect again; `None` for sessions that were handed in.
+    origin: Option<Arc<Origin>>,
+}
+
+struct Origin {
+    /// Without a typed-in password: that is asked for again.
+    request: ConnectRequest,
+    prompter: Arc<dyn Prompter>,
+    /// Held while reconnecting, so that only one attempt runs.
+    reconnecting: tokio::sync::Mutex<()>,
 }
 
 /// Marks a server as being connected to until dropped.
@@ -123,6 +133,7 @@ impl SessionManager {
             Session {
                 fs: Arc::new(LocalFs),
                 keys: Vec::new(),
+                origin: None,
                 info: SessionInfo {
                     id: LOCAL_SESSION.into(),
                     label: "Local".into(),
@@ -168,10 +179,16 @@ impl SessionManager {
             .map_err(|e| ServiceError::new("io", format!("cannot open an editor: {e}")))
     }
 
-    /// The first [`PREVIEW_LIMIT`](editor::PREVIEW_LIMIT) bytes of a file as text.
-    pub async fn read_preview(&self, session: &str, path: &str) -> ServiceResult<FilePreview> {
-        let fs = self.fs(session)?;
-        editor::read_preview(&*fs, &check_path(path)?).await
+    /// The first or last [`PREVIEW_LIMIT`](editor::PREVIEW_LIMIT) bytes of a
+    /// file as text.
+    pub async fn read_preview(
+        &self,
+        session: &str,
+        path: &str,
+        from_end: bool,
+    ) -> ServiceResult<FilePreview> {
+        let fs = self.live_fs(session).await?;
+        editor::read_preview(&*fs, &check_path(path)?, from_end).await
     }
 
     /// Open a file in the text editor. Remote files are edited as a local
@@ -183,7 +200,7 @@ impl SessionManager {
         prompter: Arc<dyn Prompter>,
     ) -> ServiceResult<String> {
         let remote = check_path(path)?;
-        let fs = self.fs(session)?;
+        let fs = self.live_fs(session).await?;
         if session == LOCAL_SESSION {
             self.open_local(Path::new(remote.as_str())).await?;
             return Ok(remote.to_string());
@@ -243,7 +260,7 @@ impl SessionManager {
         protocol: ProtocolDto,
         home: &str,
     ) -> SessionInfo {
-        self.add_session_with_keys(fs, label, protocol, home, Vec::new())
+        self.add_session_with_keys(fs, label, protocol, home, Vec::new(), None)
     }
 
     fn add_session_with_keys(
@@ -253,6 +270,7 @@ impl SessionManager {
         protocol: ProtocolDto,
         home: &str,
         keys: Vec<String>,
+        origin: Option<Arc<Origin>>,
     ) -> SessionInfo {
         let id = format!("s{}", self.next_session.fetch_add(1, Ordering::Relaxed));
         let info = SessionInfo {
@@ -270,6 +288,7 @@ impl SessionManager {
                     fs,
                     info: info.clone(),
                     keys,
+                    origin,
                 },
             );
         info
@@ -287,13 +306,53 @@ impl SessionManager {
         v
     }
 
-    pub(super) fn fs(&self, session: &str) -> ServiceResult<Arc<dyn RemoteFs>> {
+    fn fs(&self, session: &str) -> ServiceResult<Arc<dyn RemoteFs>> {
         self.sessions
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .get(session)
             .map(|s| s.fs.clone())
             .ok_or_else(|| ServiceError::unknown_session(session))
+    }
+
+    /// The file system of `session`, after connecting again if its connection
+    /// has been lost. The session keeps its id.
+    pub(super) async fn live_fs(&self, session: &str) -> ServiceResult<Arc<dyn RemoteFs>> {
+        let (fs, origin) = {
+            let sessions = self.sessions.read().unwrap_or_else(|e| e.into_inner());
+            let s = sessions
+                .get(session)
+                .ok_or_else(|| ServiceError::unknown_session(session))?;
+            (s.fs.clone(), s.origin.clone())
+        };
+        let Some(origin) = origin.filter(|_| fs.is_closed()) else {
+            return Ok(fs);
+        };
+        let _one = origin.reconnecting.lock().await;
+        // Another caller may have been faster.
+        let fs = self.fs(session)?;
+        if !fs.is_closed() {
+            return Ok(fs);
+        }
+        let c = connect::connect(
+            &self.env,
+            &self.profiles,
+            origin.request.clone(),
+            origin.prompter.clone(),
+        )
+        .await?;
+        let mut sessions = self.sessions.write().unwrap_or_else(|e| e.into_inner());
+        let s = sessions
+            .get_mut(session)
+            .ok_or_else(|| ServiceError::unknown_session(session))?;
+        // An edited profile may point somewhere else by now.
+        if !s.keys.contains(&c.key) {
+            return Err(ServiceError::invalid(
+                "the profile now points to another server; disconnect and connect again",
+            ));
+        }
+        s.fs = c.fs.clone();
+        Ok(c.fs)
     }
 
     /// The open session for `key`, remembering `also` as another key for it.
@@ -319,6 +378,7 @@ impl SessionManager {
         let _connecting = match &requested {
             Some(k) => {
                 if let Some(existing) = self.session_for(k, None) {
+                    self.live_fs(&existing.id).await?;
                     return Ok(existing);
                 }
                 if !lock(&self.connecting).insert(k.clone()) {
@@ -334,15 +394,25 @@ impl SessionManager {
             }
             None => None,
         };
+        let mut request = req.clone();
+        if let ConnectRequest::Quick(q) = &mut request {
+            q.password = None;
+        }
+        let origin = Arc::new(Origin {
+            request,
+            prompter: prompter.clone(),
+            reconnecting: Default::default(),
+        });
         let c = connect::connect(&self.env, &self.profiles, req, prompter).await?;
         // Reached under another name (e.g. an ssh_config alias): keep the
         // first session and close the new connection.
         if let Some(existing) = self.session_for(&c.key, requested.as_ref()) {
+            self.live_fs(&existing.id).await?;
             return Ok(existing);
         }
         let home = connect::start_dir(&*c.fs, c.start_dir).await;
         let keys = std::iter::once(c.key).chain(requested).collect();
-        Ok(self.add_session_with_keys(c.fs, &c.label, c.protocol, &home, keys))
+        Ok(self.add_session_with_keys(c.fs, &c.label, c.protocol, &home, keys, Some(origin)))
     }
 
     /// [`connect`](Self::connect) that [`cancel_connect`](Self::cancel_connect)
@@ -399,7 +469,7 @@ impl SessionManager {
                 "a terminal needs a connection to a server",
             ));
         }
-        let fs = self.fs(session)?;
+        let fs = self.live_fs(session).await?;
         let oxfer_core::Shell {
             mut output,
             control,
@@ -484,7 +554,7 @@ impl SessionManager {
     }
 
     pub async fn list_dir(&self, session: &str, path: &str) -> ServiceResult<Vec<EntryDto>> {
-        let fs = self.fs(session)?;
+        let fs = self.live_fs(session).await?;
         let entries = fs.list(&check_path(path)?).await?;
         Ok(entries
             .iter()
@@ -494,23 +564,23 @@ impl SessionManager {
     }
 
     pub async fn stat(&self, session: &str, path: &str) -> ServiceResult<EntryDto> {
-        let fs = self.fs(session)?;
+        let fs = self.live_fs(session).await?;
         Ok((&fs.stat(&check_path(path)?).await?).into())
     }
 
     /// Canonical form of `path` (e.g. to resolve a typed-in path).
     pub async fn realpath(&self, session: &str, path: &str) -> ServiceResult<String> {
-        let fs = self.fs(session)?;
+        let fs = self.live_fs(session).await?;
         Ok(fs.realpath(&check_path(path)?).await?.to_string())
     }
 
     pub async fn mkdir(&self, session: &str, path: &str) -> ServiceResult<()> {
-        let fs = self.fs(session)?;
+        let fs = self.live_fs(session).await?;
         Ok(fs.mkdir(&check_path(path)?).await?)
     }
 
     pub async fn rename(&self, session: &str, from: &str, to: &str) -> ServiceResult<()> {
-        let fs = self.fs(session)?;
+        let fs = self.live_fs(session).await?;
         let (from, to) = (check_path(from)?, check_path(to)?);
         // Never silently replace an existing entry.
         match fs.lstat(&to).await {
@@ -523,7 +593,7 @@ impl SessionManager {
 
     /// Delete files and directories (recursively).
     pub async fn delete(&self, session: &str, paths: &[String]) -> ServiceResult<()> {
-        let fs = self.fs(session)?;
+        let fs = self.live_fs(session).await?;
         for p in paths {
             let p = check_path(p)?;
             if p.parent().is_none() && p.is_absolute() {
@@ -570,6 +640,8 @@ impl SessionManager {
                 }
             }
         }
+        self.live_fs(&req.src_session).await?;
+        self.live_fs(&req.dst_session).await?;
         self.spawn_transfer(req, None, None, prompter)
     }
 
@@ -767,6 +839,8 @@ impl SessionManager {
             };
             Ok((t.request.clone(), Some(plan)))
         })?;
+        self.live_fs(&req.src_session).await?;
+        self.live_fs(&req.dst_session).await?;
         self.spawn_transfer(req, plan, Some(id), prompter)
     }
 
@@ -825,6 +899,8 @@ async fn watch_edit(
                 concurrency: Some(1),
             },
         };
+        // If this fails, the upload below reports it in the queue.
+        let _ = m.live_fs(session).await;
         if let Err(e) = m.spawn_transfer(req, None, None, prompter.clone()) {
             tracing::warn!("cannot upload edited {}: {}", key.1, e.message);
         }

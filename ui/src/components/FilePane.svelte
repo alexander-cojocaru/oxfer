@@ -447,6 +447,7 @@
     {sort}
     {loading}
     label="{session?.label ?? ''} {path}"
+    location="{sessionId}:{path}"
     emptyText={raw.length === 0 ? t('emptyDir') : t('noMatches')}
     onselectionchange={(s) => (selection = s)}
     {onsort}
