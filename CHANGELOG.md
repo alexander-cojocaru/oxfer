@@ -3,7 +3,7 @@
 All notable changes to oxfer. The newest release comes first. This file is
 shown in the desktop app (version number in the status bar).
 
-## Unreleased
+## 0.9.0 - 2026-12-28
 
 - Drag and drop with Finder and Explorer: drop files or folders into a pane to
   copy them there, or drag them out of the window into another program. Files
