@@ -11,6 +11,6 @@ pub mod transfer;
 pub use entry::{Entry, EntryKind};
 pub use error::{Error, Result};
 pub use fs::{BoxRead, BoxWrite, RemoteFs, Shell, ShellControl};
-pub use fsutil::{mkdir_all, remove_all};
+pub use fsutil::{chmod_all, mkdir_all, remove_all, Chmod, ChmodReport};
 pub use local::LocalFs;
 pub use path::RemotePath;

@@ -4,6 +4,8 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type {
+  Chmod,
+  ChmodReport,
   ConnectRequest,
   Credential,
   Entry,
@@ -39,6 +41,8 @@ export const api = {
   rename: (session: SessionId, from: string, to: string) =>
     invoke<void>('rename', { session, from, to }),
   delete: (session: SessionId, paths: string[]) => invoke<void>('delete', { session, paths }),
+  setPermissions: (session: SessionId, paths: string[], chmod: Chmod) =>
+    invoke<ChmodReport>('set_permissions', { session, paths, chmod }),
   readPreview: (session: SessionId, path: string, fromEnd: boolean) =>
     invoke<FilePreview>('read_preview', { session, path, fromEnd }),
   /** Returns the path of the file the editor opened (a local copy for remote files). */

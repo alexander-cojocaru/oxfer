@@ -102,6 +102,16 @@ async fn full_session_for_every_flavor() {
             Err(Error::NotFound(_))
         ));
 
+        // permissions (SITE CHMOD)
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs.set_permissions(&rp("/a.txt"), 0o604).await.unwrap();
+            let meta = std::fs::metadata(mock.dir.join("a.txt")).unwrap();
+            assert_eq!(meta.permissions().mode() & 0o777, 0o604);
+            assert!(fs.set_permissions(&rp("/nope"), 0o604).await.is_err());
+        }
+
         // rename, remove
         fs.rename(&rp("/a.txt"), &rp("/newdir/b.txt"))
             .await

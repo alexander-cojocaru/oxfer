@@ -16,6 +16,7 @@
   import Breadcrumb from './Breadcrumb.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import ContextMenu, { type MenuEntry } from './ContextMenu.svelte';
+  import PermissionsDialog from './PermissionsDialog.svelte';
   import PreviewDialog from './PreviewDialog.svelte';
   import FileList, { type KeyAction } from './FileList.svelte';
   import Icon from './Icon.svelte';
@@ -27,7 +28,7 @@
   import { emptySelection, prune, selectedInOrder, type Selection } from '../lib/selection';
   import { t } from '../lib/i18n';
   import { shortcuts } from '../lib/shortcuts.svelte';
-  import type { Entry, SessionInfo } from '../lib/types';
+  import type { Chmod, Entry, SessionInfo } from '../lib/types';
 
   let {
     side,
@@ -63,6 +64,7 @@
     | { kind: 'mkdir' }
     | { kind: 'delete'; paths: string[] }
     | { kind: 'properties'; entry: Entry }
+    | { kind: 'permissions'; entries: Entry[] }
     | { kind: 'preview'; entry: Entry }
     | null
   >(null);
@@ -293,6 +295,30 @@
     focusList();
   }
 
+  /** What "Change permissions" on `entry` applies to; symlinks are left out. */
+  function chmodTargets(entry: Entry | null): Entry[] {
+    if (!entry) return [];
+    const list = selection.selected.has(entry.path) ? selectedEntries : [entry];
+    // Windows has no Unix permissions for local files
+    const windows = session?.protocol === 'local' && entry.permissions === null;
+    return windows ? [] : list.filter((e) => e.kind !== 'symlink');
+  }
+
+  async function doChmod(targets: Entry[], chmod: Chmod) {
+    dialog = null;
+    const paths = targets.map((e) => e.path);
+    if (chmod.recursive) app.toast('info', t('chmodRunning'));
+    try {
+      const r = await api.setPermissions(session!.id, paths, chmod);
+      if (r.failed) app.toast('error', t('chmodFailed', { failed: r.failed, error: r.firstError ?? '' }), 10000);
+      else app.toast('success', t('chmodDone', { count: r.changed }));
+    } catch (e) {
+      app.error(e);
+    }
+    await navigate(path);
+    focusList();
+  }
+
   function onsort(key: SortKey) {
     sort = nextSort(sort, key);
   }
@@ -301,6 +327,7 @@
     onactivate();
     const has = entry !== null || selection.selected.size > 0;
     const items: MenuEntry[] = [];
+    const targets = chmodTargets(entry);
     if (entry && (entry.kind === 'dir' || entry.kind === 'symlink')) {
       items.push({ label: t('open'), action: () => open(entry), shortcut: shortcuts.hint('open') });
     }
@@ -322,6 +349,11 @@
       { label: t('newFolder'), action: newFolder, shortcut: shortcuts.hint('newFolder') },
       { label: t('refresh'), action: refresh, shortcut: shortcuts.hint('refresh') },
       'separator',
+      {
+        label: t('chmod'),
+        action: () => (dialog = { kind: 'permissions', entries: targets }),
+        disabled: !targets.length,
+      },
       { label: t('properties'), action: showProperties, disabled: !entry, shortcut: shortcuts.hint('properties') },
     );
     menu = { x: ev.clientX, y: ev.clientY, items };
@@ -508,6 +540,9 @@
   />
 {:else if dialog?.kind === 'properties'}
   <PropertiesDialog entry={dialog.entry} onclose={() => (dialog = null)} />
+{:else if dialog?.kind === 'permissions'}
+  {@const targets = dialog.entries}
+  <PermissionsDialog entries={targets} onapply={(c) => doChmod(targets, c)} oncancel={() => (dialog = null)} />
 {:else if dialog?.kind === 'preview' && session}
   <PreviewDialog
     session={session.id}

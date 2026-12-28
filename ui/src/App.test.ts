@@ -18,6 +18,7 @@ vi.mock('./lib/api', () => ({
       { name: 'notes.txt', path: `${path}/notes.txt`, kind: 'file', size: 12, modified: 0, permissions: 0o644 },
     ]),
     startTransfer: vi.fn().mockResolvedValue(1),
+    setPermissions: vi.fn().mockResolvedValue({ changed: 2, skipped: 0, failed: 0, firstError: null }),
     connect: vi.fn().mockResolvedValue({ id: 's1', label: 'web', protocol: 'sftp', home: '/srv' }),
     cancelConnect: vi.fn().mockResolvedValue(undefined),
     readPreview: vi.fn().mockResolvedValue({ content: 'hello world\nline 2', binary: false, truncated: false, size: 18 }),
@@ -191,5 +192,30 @@ describe('App (smoke)', () => {
     expect((await screen.findAllByText('Connection to web cancelled')).length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: 'Cancel connecting to web' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Connect web' })).toBeEnabled();
+  });
+});
+
+describe('Change permissions', () => {
+  it('applies the chosen mode from the right-click menu, optionally recursively', async () => {
+    render(App);
+    await waitFor(() => expect(screen.getAllByText('docs')).toHaveLength(2));
+
+    await fireEvent.contextMenu(screen.getAllByText('docs')[0]);
+    await fireEvent.click(screen.getByRole('menuitem', { name: /Change permissions/ }));
+    const dialog = screen.getByRole('dialog');
+    const octal = within(dialog).getByRole('textbox', { name: 'Octal' });
+    expect(octal).toHaveValue('755');
+    await fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Others: Read' }));
+    expect(octal).toHaveValue('751');
+    await fireEvent.click(within(dialog).getByRole('checkbox', { name: /everything inside/ }));
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Apply' }));
+
+    expect(api.setPermissions).toHaveBeenCalledWith('local', ['/home/u/docs'], {
+      mode: 0o751,
+      keepSpecial: true,
+      recursive: true,
+      dirsExecutable: true,
+    });
+    expect((await screen.findAllByText('Permissions changed (2).'))[0]).toBeInTheDocument();
   });
 });
