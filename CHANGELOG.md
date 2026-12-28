@@ -5,6 +5,8 @@ shown in the desktop app (version number in the status bar).
 
 ## Unreleased
 
+- A lost SFTP connection (after sleep or a network change) is noticed within
+  about a minute and opened again on the next action in the desktop app.
 - Transfers with thousands of files no longer freeze the window.
 - The desktop app copies 8 files at a time instead of 4, which is much faster
   for many small files over a slow line. "Parallel" in the toolbar changes it.

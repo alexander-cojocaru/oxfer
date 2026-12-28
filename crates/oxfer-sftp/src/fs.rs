@@ -161,4 +161,8 @@ impl RemoteFs for SftpFs {
     async fn open_shell(&self, cols: u32, rows: u32) -> Result<Shell> {
         shell::open(&self.ssh, cols, rows).await
     }
+
+    fn is_closed(&self) -> bool {
+        self.ssh.is_closed()
+    }
 }
