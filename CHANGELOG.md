@@ -5,6 +5,13 @@ shown in the desktop app (version number in the status bar).
 
 ## Unreleased
 
+- A lost SFTP connection (after sleep or a network change) is noticed within
+  about a minute and opened again on the next action in the desktop app.
+- Transfers with thousands of files no longer freeze the window.
+- The desktop app copies 8 files at a time instead of 4, which is much faster
+  for many small files over a slow line. "Parallel" in the toolbar changes it.
+- Opening a folder starts at the top of the list; going up one level scrolls to
+  the folder you came from.
 - Keyboard shortcuts come in two layouts, like the macOS Finder or like the
   Windows Explorer. The layout follows the system and can be switched under
   "Shortcuts" in the status bar (F1).
