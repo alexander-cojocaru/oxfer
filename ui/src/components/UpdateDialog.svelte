@@ -106,7 +106,7 @@
   ul {
     margin: 0;
     padding-left: 18px;
-    max-height: 200px;
+    max-height: min(360px, 45vh);
     overflow: auto;
   }
   progress {
