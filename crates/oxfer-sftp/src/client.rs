@@ -1,12 +1,18 @@
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use oxfer_core::{Error, Result};
 use russh::client::{self, Handle};
 use russh::keys::{self, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh_sftp::client::SftpSession;
 
+use crate::deadline::{connect_tcp, Deadline, ShutdownOnDrop};
 use crate::SftpFs;
+
+/// An ssh-agent may ask the user to confirm or touch a key, so signing in with
+/// one gets at least this long.
+const AGENT_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Clone)]
 pub enum Auth {
@@ -65,6 +71,10 @@ pub struct ConnectOptions {
     /// Reach `host` through this SSH server (like OpenSSH `ProxyJump`). Jumps
     /// can be chained; each hop authenticates and verifies host keys itself.
     pub jump: Option<Box<ConnectOptions>>,
+    /// Limits each step of connecting: reaching the server (with the key
+    /// exchange), signing in and starting SFTP. Time spent in `verifier` does
+    /// not count.
+    pub timeout: Duration,
 }
 
 impl ConnectOptions {
@@ -77,6 +87,7 @@ impl ConnectOptions {
             verifier: Arc::new(|_| HostKeyDecision::Reject),
             known_hosts: None,
             jump: None,
+            timeout: Duration::from_secs(30),
         }
     }
 }
@@ -208,59 +219,100 @@ fn sftp_config() -> russh_sftp::client::Config {
 
 type Keepalive = Vec<Box<dyn std::any::Any + Send + Sync>>;
 
+/// What has to stay around while a connection is being opened.
+#[derive(Default)]
+struct Opening {
+    /// Handles of the intermediate hops; they must outlive the session.
+    keep: Keepalive,
+    /// Closes the TCP connection if connecting fails or is abandoned.
+    socket: Option<ShutdownOnDrop>,
+}
+
 /// Open an authenticated SSH session, tunnelling through `opts.jump` if set.
-/// Handles of the intermediate hops are pushed to `keep` so they stay alive.
 fn establish<'a>(
     opts: &'a ConnectOptions,
-    keep: &'a mut Keepalive,
+    opening: &'a mut Opening,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Handle<Handler>>> + Send + 'a>> {
     Box::pin(async move {
+        let deadline = Deadline::new(&opts.host, opts.port);
         let handler = Handler {
             host: opts.host.clone(),
             port: opts.port,
-            verifier: opts.verifier.clone(),
+            verifier: deadline.pausing(opts.verifier.clone()),
             known_hosts: opts.known_hosts.clone(),
         };
         let config = Arc::new(ssh_config());
         let mut session = match &opts.jump {
-            None => client::connect(config, (opts.host.as_str(), opts.port), handler)
-                .await
-                .map_err(map_connect_err)?,
+            None => {
+                let handshake = async {
+                    let stream = connect_tcp(&opts.host, opts.port, opts.timeout).await?;
+                    opening.socket = Some(ShutdownOnDrop::new(&stream)?);
+                    client::connect_stream(config, stream, handler)
+                        .await
+                        .map_err(map_connect_err)
+                };
+                deadline.limit(opts.timeout, handshake).await?
+            }
             Some(jump) => {
-                let hop = establish(jump, keep).await?;
-                let channel = hop
-                    .channel_open_direct_tcpip(opts.host.clone(), opts.port.into(), "127.0.0.1", 0)
-                    .await
-                    .map_err(|e| {
-                        Error::Connection(format!(
-                            "jump host {} cannot reach {}:{}: {e}",
-                            jump.host, opts.host, opts.port
-                        ))
-                    })?;
-                keep.push(Box::new(hop));
-                client::connect_stream(config, channel.into_stream(), handler)
-                    .await
-                    .map_err(map_connect_err)?
+                let hop = establish(jump, opening).await?;
+                let handshake = async {
+                    let channel = hop
+                        .channel_open_direct_tcpip(
+                            opts.host.clone(),
+                            opts.port.into(),
+                            "127.0.0.1",
+                            0,
+                        )
+                        .await
+                        .map_err(|e| {
+                            Error::Connection(format!(
+                                "jump host {} cannot reach {}:{}: {e}",
+                                jump.host, opts.host, opts.port
+                            ))
+                        })?;
+                    client::connect_stream(config, channel.into_stream(), handler)
+                        .await
+                        .map_err(map_connect_err)
+                };
+                let session = deadline.limit(opts.timeout, handshake).await?;
+                opening.keep.push(Box::new(hop));
+                session
             }
         };
-        authenticate(&mut session, opts).await?;
+        let auth_timeout = match opts.auth {
+            Auth::Agent => opts.timeout.max(AGENT_TIMEOUT),
+            _ => opts.timeout,
+        };
+        deadline
+            .limit(auth_timeout, authenticate(&mut session, opts))
+            .await?;
         Ok(session)
     })
 }
 
 impl SftpFs {
+    /// Connect, sign in and start SFTP. Dropping the future abandons the
+    /// attempt and closes the connection.
     pub async fn connect(opts: ConnectOptions) -> Result<Self> {
-        let mut keep: Keepalive = Vec::new();
-        let session = establish(&opts, &mut keep).await?;
-        let channel = session.channel_open_session().await.map_err(conn_err)?;
-        channel
-            .request_subsystem(true, "sftp")
-            .await
-            .map_err(conn_err)?;
-        let sftp = SftpSession::new_with_config(channel.into_stream(), sftp_config())
-            .await
-            .map_err(|e| Error::Protocol(e.to_string()))?;
-        Ok(SftpFs::new(sftp, session, keep))
+        let mut opening = Opening::default();
+        let session = establish(&opts, &mut opening).await?;
+        let start = async {
+            let channel = session.channel_open_session().await.map_err(conn_err)?;
+            channel
+                .request_subsystem(true, "sftp")
+                .await
+                .map_err(conn_err)?;
+            SftpSession::new_with_config(channel.into_stream(), sftp_config())
+                .await
+                .map_err(|e| Error::Protocol(e.to_string()))
+        };
+        let sftp = Deadline::new(&opts.host, opts.port)
+            .limit(opts.timeout, start)
+            .await?;
+        if let Some(socket) = opening.socket.take() {
+            socket.disarm();
+        }
+        Ok(SftpFs::new(sftp, session, opening.keep))
     }
 }
 

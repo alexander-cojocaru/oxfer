@@ -7,6 +7,7 @@ import { api } from '../lib/api';
 vi.mock('../lib/api', () => ({
   api: {
     vncOpen: vi.fn(),
+    cancelConnect: vi.fn(),
     vncKey: vi.fn(),
     vncPointer: vi.fn(),
     vncClipboard: vi.fn(),
@@ -48,6 +49,7 @@ beforeEach(() => {
   mocked.vncKey.mockResolvedValue(undefined);
   mocked.vncPointer.mockResolvedValue(undefined);
   mocked.vncClose.mockResolvedValue(undefined);
+  mocked.cancelConnect.mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -58,7 +60,7 @@ afterEach(() => {
 describe('VncViewer', () => {
   it('connects, draws updates that arrive early and later, and sends keys', async () => {
     let deliver: (data: ArrayBuffer) => void = () => {};
-    mocked.vncOpen.mockImplementation(async (_req, onMessage) => {
+    mocked.vncOpen.mockImplementation(async (_req, _attempt, onMessage) => {
       deliver = onMessage;
       // The server's first update beats the reply of `vncOpen`.
       onMessage(rectMessage);
@@ -68,7 +70,7 @@ describe('VncViewer', () => {
 
     expect(screen.getByRole('status')).toHaveTextContent('Connecting to desk');
     await screen.findByText('800×600');
-    expect(mocked.vncOpen).toHaveBeenCalledWith(request, expect.any(Function));
+    expect(mocked.vncOpen).toHaveBeenCalledWith(request, expect.any(Number), expect.any(Function));
     expect(ctx.putImageData).toHaveBeenCalledTimes(1);
     expect(ctx.putImageData.mock.calls[0].slice(1)).toEqual([1, 2]);
 
@@ -101,7 +103,7 @@ describe('VncViewer', () => {
   it('shows why the connection ended and reconnects', async () => {
     const user = userEvent.setup();
     let deliver: (data: ArrayBuffer) => void = () => {};
-    mocked.vncOpen.mockImplementation(async (_req, onMessage) => {
+    mocked.vncOpen.mockImplementation(async (_req, _attempt, onMessage) => {
       deliver = onMessage;
       return info;
     });
@@ -138,6 +140,17 @@ describe('VncViewer', () => {
     unmount();
     finish(info);
     await waitFor(() => expect(mocked.vncClose).toHaveBeenCalledWith(7));
+  });
+
+  it('can be cancelled while connecting', async () => {
+    const user = userEvent.setup();
+    mocked.vncOpen.mockReturnValue(new Promise(() => {}));
+    const onclose = vi.fn();
+    const { unmount } = render(VncViewer, { props: { request, label: 'desk', onclose } });
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onclose).toHaveBeenCalled();
+    unmount();
+    expect(mocked.cancelConnect).toHaveBeenCalledWith(mocked.vncOpen.mock.calls[0][1]);
   });
 
   it('the Disconnect button asks to close', async () => {

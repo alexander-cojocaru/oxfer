@@ -10,6 +10,7 @@
 
   let {
     connecting,
+    oncancelconnect,
     onconnectprofile,
     onnewprofile,
     oneditprofile,
@@ -22,7 +23,9 @@
     onprofileterminal,
     onprofilescreen,
   }: {
+    /** Name of the profile a connection is being opened for. */
     connecting: string | null;
+    oncancelconnect: () => void;
     onconnectprofile: (p: Profile) => void;
     onnewprofile: () => void;
     oneditprofile: (p: Profile) => void;
@@ -349,7 +352,17 @@
                 </span>
                 {#if connecting === p.name}<span class="spinner" aria-label={t('connecting')}></span>{/if}
               </button>
-              {#if p.protocol !== 'vnc'}
+              {#if connecting === p.name}
+                <button
+                  type="button"
+                  class="btn icon ghost cancel"
+                  aria-label={t('cancelConnecting', { name: p.name })}
+                  title={t('cancel')}
+                  onclick={oncancelconnect}
+                >
+                  <Icon name="x" size={14} />
+                </button>
+              {:else if p.protocol !== 'vnc'}
                 <button
                   type="button"
                   class="btn icon ghost screen"
@@ -549,6 +562,7 @@
     opacity: 0.6;
   }
   .item:hover .btn,
+  .item .btn.cancel,
   .item .btn:focus-visible {
     opacity: 1;
   }

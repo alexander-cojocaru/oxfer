@@ -3,6 +3,14 @@
 All notable changes to oxfer. The newest release comes first. This file is
 shown in the desktop app (version number in the status bar).
 
+## Unreleased
+
+- Connecting can be cancelled: next to the profile in the sidebar, in the quick
+  connect dialog and while a remote screen is being opened.
+- SFTP connections to a server that does not answer now give up after 30
+  seconds instead of waiting indefinitely. Time spent on the host key question
+  does not count, and signing in with an ssh-agent may take two minutes.
+
 ## 0.8.4 - 2026-12-12
 
 - No functional changes. Faster builds and checks for new versions, and an

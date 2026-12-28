@@ -24,7 +24,10 @@ import type {
 
 export const api = {
   listSessions: () => invoke<SessionInfo[]>('list_sessions'),
-  connect: (request: ConnectRequest) => invoke<SessionInfo>('connect', { request }),
+  /** `attempt` comes from `newAttempt()` and is what `cancelConnect` takes. */
+  connect: (request: ConnectRequest, attempt: number) => invoke<SessionInfo>('connect', { attempt, request }),
+  /** Stops a running `connect` or `vncOpen`, which then fails with `cancelled`. */
+  cancelConnect: (attempt: number) => invoke<void>('cancel_connect', { attempt }),
   disconnect: (session: SessionId) => invoke<void>('disconnect', { session }),
 
   listDir: (session: SessionId, path: string) => invoke<Entry[]>('list_dir', { session, path }),
@@ -71,12 +74,12 @@ export const api = {
   /**
    * Opens a remote screen. `onMessage` receives the screen as binary messages
    * (decode them with `parseVncMessage`); the first ones can arrive before the
-   * returned promise resolves.
+   * returned promise resolves. `attempt` is as for `connect`.
    */
-  vncOpen: (request: ConnectRequest, onMessage: (data: ArrayBuffer) => void) => {
+  vncOpen: (request: ConnectRequest, attempt: number, onMessage: (data: ArrayBuffer) => void) => {
     const channel = new Channel<ArrayBuffer>();
     channel.onmessage = onMessage;
-    return invoke<VncInfo>('vnc_open', { request, onMessage: channel });
+    return invoke<VncInfo>('vnc_open', { attempt, request, onMessage: channel });
   },
   vncKey: (id: number, keysym: number, down: boolean) => invoke<void>('vnc_key', { id, keysym, down }),
   vncPointer: (id: number, x: number, y: number, buttons: number) =>

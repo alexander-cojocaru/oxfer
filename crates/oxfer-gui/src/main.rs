@@ -115,8 +115,21 @@ fn list_sessions(state: State<'_, AppState>) -> Vec<SessionInfo> {
 }
 
 #[tauri::command]
-async fn connect(state: State<'_, AppState>, request: ConnectRequest) -> CmdResult<SessionInfo> {
-    state.svc.connect(request, state.prompter()).await
+async fn connect(
+    state: State<'_, AppState>,
+    attempt: u64,
+    request: ConnectRequest,
+) -> CmdResult<SessionInfo> {
+    state
+        .svc
+        .connect_attempt(attempt, request, state.prompter())
+        .await
+}
+
+/// Stops a running `connect` or `vnc_open`.
+#[tauri::command]
+fn cancel_connect(state: State<'_, AppState>, attempt: u64) {
+    state.svc.cancel_connect(attempt)
 }
 
 // Async so it runs on the Tokio runtime: closing the session's terminals spawns tasks.
@@ -344,6 +357,7 @@ async fn close_terminal(state: State<'_, AppState>, id: u64) -> CmdResult<()> {
 #[tauri::command]
 async fn vnc_open(
     state: State<'_, AppState>,
+    attempt: u64,
     request: ConnectRequest,
     on_message: Channel<InvokeResponseBody>,
 ) -> CmdResult<VncInfo> {
@@ -352,7 +366,10 @@ async fn vnc_open(
             tracing::debug!("cannot send a screen update: {e}");
         }
     });
-    state.svc.vnc_open(request, state.prompter(), sink).await
+    state
+        .svc
+        .vnc_open(attempt, request, state.prompter(), sink)
+        .await
 }
 
 #[tauri::command]
@@ -432,6 +449,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             list_sessions,
             connect,
+            cancel_connect,
             disconnect,
             list_dir,
             stat,

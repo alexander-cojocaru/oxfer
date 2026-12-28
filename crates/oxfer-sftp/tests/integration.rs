@@ -2,6 +2,7 @@
 //! Skipped (with a message) when sshd / sftp-server are not available.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use oxfer_core::{Error, RemoteFs, RemotePath};
 use oxfer_sftp::{Auth, ConnectOptions, HostKeyDecision, SftpFs};
@@ -55,6 +56,56 @@ macro_rules! server {
             }
         }
     };
+}
+
+/// A server that accepts the connection, sends `greeting` and then says
+/// nothing more. The returned task ends once the client hangs up.
+async fn silent_server(greeting: &'static [u8]) -> (ConnectOptions, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut o = ConnectOptions::new("127.0.0.1", "bob", Auth::Password("p".into()));
+    o.port = listener.local_addr().unwrap().port();
+    let task = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        stream.write_all(greeting).await.unwrap();
+        let mut buf = [0u8; 4096];
+        while matches!(stream.read(&mut buf).await, Ok(n) if n > 0) {}
+    });
+    (o, task)
+}
+
+const HANG_UP: Duration = Duration::from_secs(5);
+
+#[tokio::test]
+async fn silent_server_times_out_and_is_hung_up_on() {
+    // Silent from the start, and silent in the middle of the key exchange.
+    for greeting in [&b""[..], b"SSH-2.0-Silent\r\n"] {
+        let (mut o, server) = silent_server(greeting).await;
+        o.timeout = Duration::from_millis(300);
+        let e = tokio::time::timeout(HANG_UP, SftpFs::connect(o))
+            .await
+            .expect("connect must give up by itself")
+            .err()
+            .expect("connect must fail");
+        assert!(
+            matches!(&e, Error::Connection(m) if m.contains("timed out")),
+            "{e}"
+        );
+        tokio::time::timeout(HANG_UP, server)
+            .await
+            .expect("the connection must be closed")
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn dropping_the_connect_future_hangs_up() {
+    let (o, server) = silent_server(b"SSH-2.0-Silent\r\n").await;
+    let r = tokio::time::timeout(Duration::from_millis(300), SftpFs::connect(o)).await;
+    assert!(r.is_err());
+    tokio::time::timeout(HANG_UP, server)
+        .await
+        .expect("the connection must be closed")
+        .unwrap();
 }
 
 #[tokio::test]

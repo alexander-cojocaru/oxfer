@@ -9,9 +9,10 @@ use oxfer_config::MemoryStore;
 use oxfer_core::LocalFs;
 use oxfer_gui::service::{
     AuthDto, ConflictChoice, ConnectEnv, ConnectRequest, CredentialDto, EntryKindDto, EventSink,
-    HostKeyChoice, OverwriteDto, ProfileDto, ProfileStore, Prompt, PromptAnswer, ProtocolDto,
-    QuickAuth, QuickConnect, ScriptedPrompter, SecretKind, SessionManager, TerminalEvent,
-    TerminalSink, TransferEvent, TransferOptionsDto, TransferRequest, LOCAL_SESSION,
+    HostKeyChoice, OverwriteDto, ProfileDto, ProfileStore, Prompt, PromptAnswer, PromptBroker,
+    PromptEvent, ProtocolDto, QuickAuth, QuickConnect, ScriptedPrompter, SecretKind,
+    SessionManager, TerminalEvent, TerminalSink, TransferEvent, TransferOptionsDto,
+    TransferRequest, LOCAL_SESSION,
 };
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 
@@ -1099,7 +1100,7 @@ async fn vnc_screen_with_password_prompts() {
     };
     let info = f
         .svc
-        .vnc_open(req, prompter.clone(), sink.clone())
+        .vnc_open(1, req, prompter.clone(), sink.clone())
         .await
         .unwrap();
     assert_eq!(
@@ -1139,6 +1140,7 @@ async fn vnc_screen_with_password_prompts() {
     let e = f
         .svc
         .vnc_open(
+            2,
             ConnectRequest::Profile {
                 name: "desk".into(),
             },
@@ -1159,4 +1161,112 @@ async fn vnc_screen_with_password_prompts() {
         .await
         .unwrap_err();
     assert_eq!(e.code, "invalid");
+}
+
+fn quick(protocol: ProtocolDto, port: u16) -> QuickConnect {
+    QuickConnect {
+        protocol,
+        host: "127.0.0.1".into(),
+        port: Some(port),
+        user: Some("bob".into()),
+        auth: QuickAuth::Password,
+        password: Some(oxfer_gui::service::SecretString("p".into())),
+        key_path: None,
+        remote_dir: None,
+        insecure_tls: false,
+        credential: None,
+    }
+}
+
+const SOON: Duration = Duration::from_secs(5);
+
+/// The server accepts the connection but never says anything.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_while_the_server_is_silent() {
+    use tokio::io::AsyncReadExt;
+
+    let f = fixture();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    for (attempt, protocol) in [
+        (1, ProtocolDto::Sftp),
+        // The same server again: the cancelled attempt no longer blocks it.
+        (2, ProtocolDto::Sftp),
+        (3, ProtocolDto::FtpsExplicit),
+        (4, ProtocolDto::Vnc),
+    ] {
+        let svc = f.svc.clone();
+        let task = tokio::spawn(async move {
+            let req = ConnectRequest::Quick(quick(protocol, port));
+            let prompter = ScriptedPrompter::new([]);
+            if protocol == ProtocolDto::Vnc {
+                let sink = Arc::new(|_: Vec<u8>| {});
+                let r = svc.vnc_open(attempt, req, prompter, sink).await;
+                r.map(|_| ())
+            } else {
+                let r = svc.connect_attempt(attempt, req, prompter).await;
+                r.map(|_| ())
+            }
+        });
+        let (mut stream, _) = tokio::time::timeout(SOON, listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        f.svc.cancel_connect(attempt);
+        let e = tokio::time::timeout(SOON, task)
+            .await
+            .expect("cancelling must end the attempt")
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(e.code, "cancelled", "{protocol:?}");
+        // The connection is closed (possibly after the client's greeting).
+        let mut rest = Vec::new();
+        let _ = tokio::time::timeout(SOON, stream.read_to_end(&mut rest))
+            .await
+            .expect("the connection must be closed");
+    }
+    // Over or unknown attempts are ignored.
+    f.svc.cancel_connect(1);
+    f.svc.cancel_connect(99);
+    assert_eq!(f.svc.sessions().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_closes_the_host_key_question() {
+    let Some(srv) = oxfer_testutil::Server::start("gui-cancel") else {
+        eprintln!("skipping: sshd not available");
+        return;
+    };
+    let f = fixture_with_env(ConnectEnv {
+        known_hosts: Some(srv.known_hosts()),
+        ..ConnectEnv::default()
+    });
+    let (tx, mut prompts) = unbounded_channel();
+    let broker = PromptBroker::new(move |e| {
+        let _ = tx.send(e);
+    });
+    let (svc, prompter) = (f.svc.clone(), broker.clone());
+    let req = ConnectRequest::Quick(quick(ProtocolDto::Sftp, srv.port));
+    let task = tokio::spawn(async move { svc.connect_attempt(7, req, prompter).await });
+
+    let opened = tokio::time::timeout(SOON, prompts.recv()).await.unwrap();
+    let Some(PromptEvent::Open {
+        id,
+        prompt: Prompt::HostKey { .. },
+    }) = opened
+    else {
+        panic!("expected the host key question, got {opened:?}");
+    };
+    f.svc.cancel_connect(7);
+    let e = tokio::time::timeout(SOON, task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(e.code, "cancelled");
+    let closed = tokio::time::timeout(SOON, prompts.recv()).await.unwrap();
+    assert_eq!(closed, Some(PromptEvent::Closed { id }));
+    assert_eq!(broker.pending(), 0);
+    assert!(!srv.known_hosts().exists(), "the key must not be saved");
 }

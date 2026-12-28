@@ -99,6 +99,8 @@ const en = {
   tryAgain: 'Try again',
   ok: 'OK',
   connecting: 'Connecting…',
+  cancelConnecting: 'Cancel connecting to {name}',
+  connectCancelled: 'Connection to {name} cancelled',
   // remote screen (VNC)
   vncOption: 'VNC / Screen Sharing',
   vncUserHint: 'macOS Screen Sharing signs in with a macOS account name and password. Other VNC servers only ask for a password: leave the user empty.',

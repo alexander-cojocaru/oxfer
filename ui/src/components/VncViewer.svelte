@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import Icon from './Icon.svelte';
   import { api, errorMessage } from '../lib/api';
+  import { newAttempt } from '../lib/attempt';
   import { app } from '../lib/state.svelte';
   import { t } from '../lib/i18n';
   import {
@@ -32,6 +33,7 @@
 
   let id: number | null = null;
   let generation = 0;
+  let attempt = 0;
   let disposed = false;
   // Messages that arrive before `vncOpen` has returned the screen size.
   let early: ArrayBuffer[] | null = null;
@@ -84,11 +86,12 @@
 
   async function open() {
     const gen = ++generation;
+    attempt = newAttempt();
     phase = 'connecting';
     error = null;
     early = [];
     try {
-      const info = await api.vncOpen(request, (data) => {
+      const info = await api.vncOpen(request, attempt, (data) => {
         if (gen !== generation) return;
         if (early) early.push(data);
         else receive(data);
@@ -285,6 +288,7 @@
       observer.disconnect();
       if (frame) cancelAnimationFrame(frame);
       if (id !== null) void api.vncClose(id).catch(() => {});
+      else if (phase === 'connecting') void api.cancelConnect(attempt).catch(() => {});
     };
   });
 </script>
@@ -336,6 +340,7 @@
       <div class="overlay" role="status">
         <span class="spinner" aria-hidden="true"></span>
         <p>{t('vncConnecting', { name: label })}</p>
+        <button type="button" class="btn" onclick={onclose}>{t('cancel')}</button>
       </div>
     {:else if phase === 'ended'}
       <div class="overlay" role="alert">
@@ -419,6 +424,10 @@
     gap: 12px;
     text-align: center;
     padding: 16px;
+  }
+  /* The overlay's light text is meant for the dark stage, not for buttons. */
+  .overlay .btn:not(.primary) {
+    color: var(--fg);
   }
   .overlay p {
     margin: 0;
