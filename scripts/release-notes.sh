@@ -17,4 +17,13 @@ if [[ -z "$notes" ]]; then
     echo "no CHANGELOG.md entry for $version" >&2
     exit 1
 fi
-printf '%s\n' "$notes"
+# CHANGELOG.md wraps long bullets. GitHub and the app's update dialog keep every
+# line break, so put each bullet or paragraph back on one line.
+printf '%s\n' "$notes" | awk '
+    function flush() { if (line != "") print line; line = "" }
+    /^[[:space:]]*$/ { flush(); print ""; next }
+    /^#|^[[:space:]]*[-*][[:space:]]/ { flush(); line = $0; next }
+    line == "" { line = $0; next }
+    { sub(/^[[:space:]]+/, ""); line = line " " $0 }
+    END { flush() }
+'
