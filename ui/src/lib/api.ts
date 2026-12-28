@@ -37,7 +37,8 @@ export const api = {
   rename: (session: SessionId, from: string, to: string) =>
     invoke<void>('rename', { session, from, to }),
   delete: (session: SessionId, paths: string[]) => invoke<void>('delete', { session, paths }),
-  readPreview: (session: SessionId, path: string) => invoke<FilePreview>('read_preview', { session, path }),
+  readPreview: (session: SessionId, path: string, fromEnd: boolean) =>
+    invoke<FilePreview>('read_preview', { session, path, fromEnd }),
   /** Returns the path of the file the editor opened (a local copy for remote files). */
   openInEditor: (session: SessionId, path: string) => invoke<string>('open_in_editor', { session, path }),
 
