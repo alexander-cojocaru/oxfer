@@ -4,6 +4,8 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type {
+  ImportResult,
+  ImportSource,
   ConnectRequest,
   Credential,
   Entry,
@@ -52,8 +54,10 @@ export const api = {
   saveProfile: (original: string | null, profile: Profile, password: string | null, copyFrom: string | null = null) =>
     invoke<Profile>('save_profile', { original, profile, password, copyFrom }),
   exportProfiles: (path: string) => invoke<number>('export_profiles', { path }),
-  importProfiles: (path: string, overwrite: boolean) =>
-    invoke<{ added: number; replaced: number; skipped: number }>('import_profiles', { path, overwrite }),
+  importProfiles: (path: string, overwrite: boolean, passwords: boolean) =>
+    invoke<ImportResult>('import_profiles', { path, overwrite, passwords }),
+  /** Server lists of FileZilla and WinSCP found on this computer. */
+  importSources: () => invoke<ImportSource[]>('import_sources'),
   deleteProfile: (name: string) => invoke<void>('delete_profile', { name }),
   /** Sets the VNC password of a file profile; `null` removes it. */
   setVncPassword: (name: string, password: string | null) => invoke<void>('set_vnc_password', { name, password }),

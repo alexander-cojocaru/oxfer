@@ -19,7 +19,9 @@ pub use dto::{EntryDto, EntryKindDto, ProtocolDto, SessionInfo};
 pub use editor::{system_opener, FilePreview, Opener, EDIT_LIMIT, PREVIEW_LIMIT};
 pub use error::{ServiceError, ServiceResult};
 pub use manager::{SessionManager, LOCAL_SESSION};
-pub use profiles::{AuthDto, CredentialDto, ImportDto, ProfileDto, ProfileStore};
+pub use profiles::{
+    import_sources, AuthDto, CredentialDto, ImportDto, ImportSourceDto, ProfileDto, ProfileStore,
+};
 pub use prompt::{
     ConflictChoice, HostKeyChoice, Prompt, PromptAnswer, PromptBroker, PromptEvent, Prompter,
     ScriptedPrompter, SecretKind, SecretString,

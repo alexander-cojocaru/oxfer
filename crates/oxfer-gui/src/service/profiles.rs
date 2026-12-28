@@ -4,18 +4,43 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use oxfer_config::{AuthMethod, Config, Credential, Profile, Secret, SecretStore};
+use oxfer_config::{import, AuthMethod, Config, Credential, Profile, Secret, SecretStore};
 use serde::{Deserialize, Serialize};
 
 use super::dto::ProtocolDto;
 use super::error::{ServiceError, ServiceResult};
 use super::prompt::SecretString;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ImportDto {
     pub added: usize,
     pub replaced: usize,
     pub skipped: usize,
+    /// `FileZilla` or `WinSCP`; `None` for an oxfer export.
+    pub app: Option<&'static str>,
+    /// Passwords stored in the keychain.
+    pub passwords: usize,
+    /// Entries whose protocol oxfer does not speak.
+    pub unsupported: Vec<String>,
+    /// Profiles whose password is behind a master password.
+    pub locked: Vec<String>,
+}
+
+/// A server list of another program found on this computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ImportSourceDto {
+    pub app: &'static str,
+    pub path: String,
+}
+
+pub fn import_sources() -> Vec<ImportSourceDto> {
+    import::detect_sources()
+        .into_iter()
+        .map(|s| ImportSourceDto {
+            app: s.app.name(),
+            path: s.path,
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,11 +204,31 @@ impl ProfileStore {
         Ok(cfg.list().len() + cfg.credentials().len())
     }
 
-    /// Merge an exported file into the saved profiles.
-    pub fn import_from(&self, path: &std::path::Path, overwrite: bool) -> ServiceResult<ImportDto> {
+    /// Merge an exported file, or the servers saved by FileZilla or WinSCP,
+    /// into the saved profiles. `passwords` only concerns the latter two.
+    pub fn import_from(
+        &self,
+        path: &std::path::Path,
+        overwrite: bool,
+        passwords: bool,
+    ) -> ServiceResult<ImportDto> {
         let _g = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        if !path.is_file() {
+        if !path.is_file() && path.as_os_str() != import::WINSCP_REGISTRY {
             return Err(oxfer_config::Error::NotFound(path.display().to_string()).into());
+        }
+        if let Some(foreign) = import::read(path)? {
+            let mut cfg = self.load()?;
+            let r = cfg.import_foreign(foreign, &*self.secrets, passwords, overwrite)?;
+            cfg.save_to(&self.path)?;
+            return Ok(ImportDto {
+                added: r.added.len(),
+                replaced: r.replaced.len(),
+                skipped: r.skipped.len(),
+                app: Some(r.app.name()),
+                passwords: r.passwords,
+                unsupported: r.unsupported,
+                locked: r.locked,
+            });
         }
         let incoming = Config::load_from(path)?;
         let mut cfg = self.load()?;
@@ -193,6 +238,7 @@ impl ProfileStore {
             added: r.added.len(),
             replaced: r.replaced.len(),
             skipped: r.skipped.len(),
+            ..ImportDto::default()
         })
     }
 
@@ -492,11 +538,11 @@ mod tests {
         let file = dir.path().join("export.toml");
         assert_eq!(store.export_to(&file).unwrap(), 1);
         assert!(!std::fs::read_to_string(&file).unwrap().contains("pw"));
-        let r = store.import_from(&file, false).unwrap();
+        let r = store.import_from(&file, false, true).unwrap();
         assert_eq!((r.added, r.replaced, r.skipped), (0, 0, 1));
         assert_eq!(
             store
-                .import_from(&dir.path().join("nope.toml"), false)
+                .import_from(&dir.path().join("nope.toml"), false, true)
                 .unwrap_err()
                 .code,
             "notFound"
@@ -533,6 +579,29 @@ mod tests {
         store.delete("web2").unwrap();
         assert!(store.list().unwrap().is_empty());
         assert_eq!(store.delete("web2").unwrap_err().code, "notFound");
+    }
+
+    #[test]
+    fn imports_a_filezilla_site_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = Arc::new(MemoryStore::default());
+        let store = ProfileStore::new(dir.path().join("config.toml"), secrets.clone());
+        let file = dir.path().join("sitemanager.xml");
+        std::fs::write(
+            &file,
+            "<FileZilla3><Servers><Server><Host>example.com</Host><Protocol>1</Protocol>\
+             <User>bob</User><Pass>hunter2</Pass><Logontype>1</Logontype><Name>web</Name>\
+             </Server></Servers></FileZilla3>",
+        )
+        .unwrap();
+        let r = store.import_from(&file, false, true).unwrap();
+        assert_eq!((r.app, r.added, r.passwords), (Some("FileZilla"), 1, 1));
+        assert_eq!(secrets.get("web").unwrap().unwrap().expose(), "hunter2");
+        let text = std::fs::read_to_string(dir.path().join("config.toml")).unwrap();
+        assert!(
+            !text.contains("hunter2"),
+            "password leaked into file: {text}"
+        );
     }
 
     #[test]

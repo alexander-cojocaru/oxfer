@@ -5,6 +5,8 @@ shown in the desktop app (version number in the status bar).
 
 ## Unreleased
 
+- Saved servers can be imported from FileZilla and WinSCP, with their folders
+  and saved passwords ("Import profiles").
 - Keyboard shortcuts come in two layouts, like the macOS Finder or like the
   Windows Explorer. The layout follows the system and can be switched under
   "Shortcuts" in the status bar (F1).
