@@ -12,6 +12,7 @@ mod profiles;
 mod prompt;
 mod terminal;
 mod transfers;
+mod tunnel;
 mod vnc;
 
 pub use connect::{ConnectEnv, ConnectRequest, QuickAuth, QuickConnect};
@@ -29,4 +30,5 @@ pub use transfers::{
     EventSink, OverwriteDto, SkippedDto, TransferEvent, TransferOptionsDto, TransferRequest,
     PROGRESS_INTERVAL,
 };
+pub use tunnel::{TunnelInfo, TunnelRequest};
 pub use vnc::{VncInfo, VncSink};

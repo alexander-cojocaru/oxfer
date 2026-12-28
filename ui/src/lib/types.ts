@@ -58,6 +58,30 @@ export interface Profile {
   group: string | null;
   /** Shared credential; when set, it supplies the user and authentication. */
   credential: string | null;
+  /** VNC only: the SFTP profile whose server forwards the connection. */
+  sshVia?: string | null;
+}
+
+export interface TunnelRequest {
+  /** SFTP profile whose SSH server forwards the connections. */
+  profile: string;
+  /** `null` picks a free port. */
+  localPort: number | null;
+  /** Where the server connects to; `localhost` is the server itself. */
+  host: string;
+  port: number;
+}
+
+export interface TunnelInfo {
+  id: number;
+  profile: string;
+  localPort: number;
+  host: string;
+  port: number;
+  /** The SSH connection was lost. */
+  closed: boolean;
+  /** Why the last connection through the tunnel failed. */
+  error: string | null;
 }
 
 /** A user name plus authentication that several profiles can share. */

@@ -7,6 +7,11 @@ shown in the desktop app (version number in the status bar).
 
 - Permissions can be changed from the right-click menu, for one or several
   files and, if wanted, for everything inside folders.
+- SSH tunnels in the desktop app: right-click an SFTP profile, "SSH tunnel…",
+  to reach a database or web interface behind the server through a local port.
+- "Open screen (VNC)" of an SFTP profile now goes through its SSH connection,
+  so the screen is encrypted. VNC profiles can do the same with "Connect
+  through SSH".
 
 ## 0.8.5 - 2026-12-28
 

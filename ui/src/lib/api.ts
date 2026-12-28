@@ -19,6 +19,8 @@ import type {
   TerminalEvent,
   TransferEvent,
   TransferRequest,
+  TunnelInfo,
+  TunnelRequest,
   UpdateInfo,
   UpdateProgress,
   VncInfo,
@@ -91,6 +93,11 @@ export const api = {
     invoke<void>('vnc_pointer', { id, x, y, buttons }),
   vncClipboard: (id: number, text: string) => invoke<void>('vnc_clipboard', { id, text }),
   vncClose: (id: number) => invoke<void>('vnc_close', { id }),
+
+  /** `attempt` is as for `connect`. */
+  openTunnel: (request: TunnelRequest, attempt: number) => invoke<TunnelInfo>('tunnel_open', { attempt, request }),
+  listTunnels: () => invoke<TunnelInfo[]>('list_tunnels'),
+  closeTunnel: (id: number) => invoke<void>('tunnel_close', { id }),
 
   answerPrompt: (id: number, answer: PromptAnswer) => invoke<void>('answer_prompt', { id, answer }),
 
