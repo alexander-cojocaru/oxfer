@@ -674,3 +674,44 @@ async fn file_picked_up_right_after_writing_counts_as_done() {
     assert_eq!(s.completed, 1);
     assert_eq!(std::fs::read(d.dst.join("order.xml")).unwrap(), b"<order/>");
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn chmod_recursive_keeps_folders_usable_and_leaves_links_alone() {
+    use oxfer_core::{chmod_all, Chmod, LocalFs, RemotePath};
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("tree");
+    let outside = tmp.path().join("outside");
+    let at = |p: &str| root.join(p);
+    let set = |p: &std::path::Path, m: u32| {
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap()
+    };
+    let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o7777;
+
+    std::fs::create_dir_all(at("locked")).unwrap();
+    std::fs::create_dir(at("shared")).unwrap();
+    std::fs::write(at("locked/a"), "a").unwrap();
+    std::fs::write(&outside, "o").unwrap();
+    symlink(&outside, at("link")).unwrap();
+    set(&outside, 0o600);
+    set(&at("shared"), 0o2775);
+    set(&at("locked"), 0o000);
+
+    let path = RemotePath::new(root.to_str().unwrap());
+    let chmod = Chmod {
+        mode: 0o640,
+        keep_special: true,
+        recursive: true,
+        dirs_executable: true,
+    };
+    let report = chmod_all(&LocalFs, &[path], chmod).await.unwrap();
+
+    assert_eq!((report.changed, report.skipped, report.failed), (4, 1, 0));
+    assert_eq!(mode(&root), 0o750);
+    assert_eq!(mode(&at("locked")), 0o750);
+    assert_eq!(mode(&at("locked/a")), 0o640);
+    assert_eq!(mode(&at("shared")), 0o2750);
+    assert_eq!(mode(&outside), 0o600);
+}

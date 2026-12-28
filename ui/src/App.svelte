@@ -14,6 +14,7 @@
   import VncViewer from './components/VncViewer.svelte';
   import Toasts from './components/Toasts.svelte';
   import TransferQueue from './components/TransferQueue.svelte';
+  import TunnelDialog from './components/TunnelDialog.svelte';
   import { api } from './lib/api';
   import { isCancelled, newAttempt } from './lib/attempt';
   import { groupNames } from './lib/profiles';
@@ -53,6 +54,7 @@
   let updateOpen = $state(false);
   let shortcutsOpen = $state(false);
   let terminal = $state<SessionInfo | null>(null);
+  let tunnelFor = $state<string | null>(null);
   let vnc = $state<{ request: ConnectRequest; label: string } | null>(null);
   let panes = $state<Record<Side, FilePane | undefined>>({ left: undefined, right: undefined });
 
@@ -351,6 +353,7 @@
       onterminal={(s) => (terminal = s)}
       onprofileterminal={profileTerminal}
       onprofilescreen={profileScreen}
+      onprofiletunnel={(p) => (tunnelFor = p.name)}
     />
     <div class="vsplit">
       <Splitter
@@ -464,6 +467,10 @@
 
 {#if terminal}
   <TerminalDialog session={terminal} onclose={() => (terminal = null)} />
+{/if}
+
+{#if tunnelFor !== null}
+  <TunnelDialog profile={tunnelFor} onclose={() => (tunnelFor = null)} />
 {/if}
 
 {#if vnc}

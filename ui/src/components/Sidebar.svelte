@@ -2,6 +2,7 @@
   import Icon from './Icon.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import ContextMenu, { type MenuEntry } from './ContextMenu.svelte';
+  import TunnelList from './TunnelList.svelte';
   import { api } from '../lib/api';
   import { app } from '../lib/state.svelte';
   import { t } from '../lib/i18n';
@@ -23,6 +24,7 @@
     onterminal,
     onprofileterminal,
     onprofilescreen,
+    onprofiletunnel,
   }: {
     /** Name of the profile a connection is being opened for. */
     connecting: string | null;
@@ -39,6 +41,7 @@
     onprofileterminal: (p: Profile) => void;
     /** Opens the screen (VNC) of a file profile's host. */
     onprofilescreen: (p: Profile) => void;
+    onprofiletunnel?: (p: Profile) => void;
   } = $props();
 
   let confirmDelete = $state<Profile | null>(null);
@@ -202,6 +205,7 @@
     const items: MenuEntry[] = [{ label: t('connect'), action: () => onconnectprofile(p), disabled: busy }];
     if (p.protocol === 'sftp') {
       items.push({ label: t('openTerminal'), action: () => onprofileterminal(p), disabled: busy });
+      if (onprofiletunnel) items.push({ label: `${t('tunnelMenu')}…`, action: () => onprofiletunnel(p) });
     }
     if (p.protocol !== 'vnc') {
       items.push({ label: t('openScreen'), action: () => onprofilescreen(p), disabled: busy });
@@ -244,6 +248,8 @@
       {/each}
     </ul>
   {/if}
+
+  <TunnelList />
 
   <section class="section profiles" class:closed={!profilesOpen}>
   <div class="head" class:drop={dropTarget === ''} use:dropzone={zone('')}>
@@ -345,7 +351,8 @@
                 <span class="label">
                   <span class="name">{p.name}</span>
                   <span class="sub">
-                    {protoLabel(p.protocol)} · {p.user && !p.credential ? `${p.user}@` : ''}{p.host}{#if p.credential}
+                    {protoLabel(p.protocol)} · {p.user && !p.credential ? `${p.user}@` : ''}{p.host}{#if p.sshVia}
+                      {` · ${t('sshViaShort', { name: p.sshVia })}`}{/if}{#if p.credential}
                       · <Icon name="key" size={10} /> {p.credential}{/if}
                   </span>
                 </span>

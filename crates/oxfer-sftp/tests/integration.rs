@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use oxfer_core::{Error, RemoteFs, RemotePath};
-use oxfer_sftp::{Auth, ConnectOptions, HostKeyDecision, SftpFs};
+use oxfer_sftp::{Auth, ConnectOptions, HostKeyDecision, SftpFs, SshTunnel};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 struct Server(oxfer_testutil::Server);
@@ -152,6 +152,11 @@ async fn file_operations_roundtrip() {
         "hello world!!"
     );
 
+    // permissions; size and content stay
+    fs.set_permissions(&file, 0o604).await.unwrap();
+    let e = fs.stat(&file).await.unwrap();
+    assert_eq!((e.permissions, e.size), (Some(0o604), 13));
+
     // mkdir / rename / remove
     let dir = work.join("sub");
     fs.mkdir(&dir).await.unwrap();
@@ -267,4 +272,87 @@ fn free_closed_port() -> u16 {
         .local_addr()
         .unwrap()
         .port()
+}
+
+/// Echoes whatever it receives, like a service behind the SSH server.
+async fn echo_server() -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let (mut r, mut w) = stream.split();
+                let _ = tokio::io::copy(&mut r, &mut w).await;
+            });
+        }
+    });
+    port
+}
+
+async fn roundtrip(stream: &mut (impl AsyncReadExt + AsyncWriteExt + Unpin), data: &[u8]) {
+    stream.write_all(data).await.unwrap();
+    let mut back = vec![0; data.len()];
+    stream.read_exact(&mut back).await.unwrap();
+    assert_eq!(back, data);
+}
+
+#[tokio::test]
+async fn forwards_local_connections_through_the_server() {
+    let srv = server!("forward");
+    let echo = echo_server().await;
+    let ssh = SshTunnel::connect(srv.opts(HostKeyDecision::AcceptAndSave))
+        .await
+        .unwrap();
+    let mut direct = ssh.open("127.0.0.1", echo).await.unwrap();
+    roundtrip(&mut direct, b"direct").await;
+    drop(direct);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let local = listener.local_addr().unwrap();
+    let forward = ssh.forward(listener, "127.0.0.1".into(), echo);
+    let mut a = tokio::net::TcpStream::connect(local).await.unwrap();
+    let mut b = tokio::net::TcpStream::connect(local).await.unwrap();
+    roundtrip(&mut a, b"first").await;
+    roundtrip(&mut b, &vec![7; 300_000]).await;
+    assert!(!forward.is_closed());
+    assert_eq!(forward.last_error(), None);
+
+    // Stopping it ends the open connections and frees the port.
+    drop(forward);
+    let mut buf = [0; 1];
+    let end = tokio::time::timeout(HANG_UP, a.read(&mut buf))
+        .await
+        .unwrap();
+    assert!(!matches!(end, Ok(n) if n > 0));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(tokio::net::TcpStream::connect(local).await.is_err());
+}
+
+#[tokio::test]
+async fn forwarding_to_a_closed_port_reports_why() {
+    let srv = server!("forward-closed");
+    let ssh = SshTunnel::connect(srv.opts(HostKeyDecision::AcceptAndSave))
+        .await
+        .unwrap();
+    let unused = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let e = ssh
+        .open("127.0.0.1", unused)
+        .await
+        .err()
+        .expect("must fail");
+    assert!(e.to_string().contains("cannot forward"), "{e}");
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let local = listener.local_addr().unwrap();
+    let forward = ssh.forward(listener, "127.0.0.1".into(), unused);
+    let mut a = tokio::net::TcpStream::connect(local).await.unwrap();
+    let mut buf = [0; 1];
+    let end = tokio::time::timeout(HANG_UP, a.read(&mut buf))
+        .await
+        .unwrap();
+    assert!(!matches!(end, Ok(n) if n > 0));
+    assert!(forward.last_error().unwrap().contains("cannot forward"));
 }

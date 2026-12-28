@@ -8,6 +8,13 @@ shown in the desktop app (version number in the status bar).
 - Drag and drop with Finder and Explorer: drop files or folders into a pane to
   copy them there, or drag them out of the window into another program. Files
   on a server are downloaded once they are dropped.
+- Permissions can be changed from the right-click menu, for one or several
+  files and, if wanted, for everything inside folders.
+- SSH tunnels in the desktop app: right-click an SFTP profile, "SSH tunnel…",
+  to reach a database or web interface behind the server through a local port.
+- "Open screen (VNC)" of an SFTP profile now goes through its SSH connection,
+  so the screen is encrypted. VNC profiles can do the same with "Connect
+  through SSH".
 
 ## 0.8.5 - 2026-12-28
 

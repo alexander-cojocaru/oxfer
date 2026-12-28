@@ -6,12 +6,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
 
 use oxfer_core::transfer::{Control, Job, Plan, Transfer};
-use oxfer_core::{remove_all, LocalFs, RemoteFs, RemotePath, ShellControl};
+use oxfer_core::{chmod_all, remove_all, Chmod, LocalFs, RemoteFs, RemotePath, ShellControl};
 use tokio_util::sync::CancellationToken;
 
 use super::attempt::Attempts;
 use super::connect::{self, ConnectEnv, ConnectRequest};
-use super::dto::{EntryDto, ProtocolDto, SessionInfo};
+use super::dto::{ChmodDto, ChmodReportDto, EntryDto, ProtocolDto, SessionInfo};
 use super::editor::{self, FilePreview, Opener};
 use super::error::{ServiceError, ServiceResult};
 use super::profiles::ProfileStore;
@@ -21,6 +21,7 @@ use super::transfers::{
     conflict_resolver, core_options, forward_events, EventSink, OverwriteDto, SkippedDto,
     TransferEvent, TransferOptionsDto, TransferRequest, TransferState,
 };
+use super::tunnel::{TunnelHub, TunnelInfo, TunnelRequest};
 use super::vnc::{VncHub, VncInfo, VncSink};
 
 /// Id of the built-in local file system session.
@@ -90,6 +91,7 @@ pub struct SessionManager {
     terminals: Mutex<HashMap<u64, Terminal>>,
     next_terminal: AtomicU64,
     vnc: VncHub,
+    tunnels: TunnelHub,
 }
 
 fn local_home() -> String {
@@ -158,6 +160,7 @@ impl SessionManager {
             terminals: Mutex::new(HashMap::new()),
             next_terminal: AtomicU64::new(1),
             vnc: VncHub::default(),
+            tunnels: TunnelHub::default(),
         })
     }
 
@@ -532,7 +535,7 @@ impl SessionManager {
     ) -> ServiceResult<VncInfo> {
         self.attempts
             .run(attempt, prompter, |p| {
-                self.vnc.open(&self.profiles, request, p, sink)
+                self.vnc.open(&self.env, &self.profiles, request, p, sink)
             })
             .await
     }
@@ -551,6 +554,29 @@ impl SessionManager {
 
     pub fn vnc_close(&self, id: u64) -> ServiceResult<()> {
         self.vnc.close(id)
+    }
+
+    /// Forward a local port through the SSH server of a profile. Can be
+    /// stopped with [`cancel_connect`](Self::cancel_connect) while connecting.
+    pub async fn tunnel_open(
+        &self,
+        attempt: u64,
+        request: TunnelRequest,
+        prompter: Arc<dyn Prompter>,
+    ) -> ServiceResult<TunnelInfo> {
+        self.attempts
+            .run(attempt, prompter, |p| {
+                self.tunnels.open(&self.env, &self.profiles, request, p)
+            })
+            .await
+    }
+
+    pub fn tunnels(&self) -> Vec<TunnelInfo> {
+        self.tunnels.list()
+    }
+
+    pub fn tunnel_close(&self, id: u64) {
+        self.tunnels.close(id)
     }
 
     pub async fn list_dir(&self, session: &str, path: &str) -> ServiceResult<Vec<EntryDto>> {
@@ -604,6 +630,45 @@ impl SessionManager {
             remove_all(&*fs, &p).await?;
         }
         Ok(())
+    }
+
+    /// Change the permissions of files and directories.
+    pub async fn set_permissions(
+        &self,
+        session: &str,
+        paths: &[String],
+        req: ChmodDto,
+    ) -> ServiceResult<ChmodReportDto> {
+        if req.mode > 0o7777 {
+            return Err(ServiceError::invalid(format!(
+                "invalid permissions {:o}",
+                req.mode
+            )));
+        }
+        let fs = self.fs(session)?;
+        let paths = paths
+            .iter()
+            .map(|p| check_path(p))
+            .collect::<ServiceResult<Vec<_>>>()?;
+        let root = |p: &RemotePath| p.is_absolute() && p.normalize().parent().is_none();
+        if req.recursive && paths.iter().any(root) {
+            return Err(ServiceError::invalid(
+                "refusing to change the whole root directory",
+            ));
+        }
+        let chmod = Chmod {
+            mode: req.mode,
+            keep_special: req.keep_special,
+            recursive: req.recursive,
+            dirs_executable: req.dirs_executable,
+        };
+        let report = chmod_all(&*fs, &paths, chmod).await?;
+        Ok(ChmodReportDto {
+            changed: report.changed,
+            skipped: report.skipped,
+            failed: report.failed,
+            first_error: report.first_error.map(|e| e.to_string()),
+        })
     }
 
     /// Start copying `sources` into `dest_dir`. Returns the transfer id; all

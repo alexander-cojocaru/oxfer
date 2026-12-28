@@ -6,6 +6,8 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import type { NativeDrag } from './drag.svelte';
 import type {
+  Chmod,
+  ChmodReport,
   ConnectRequest,
   Credential,
   Entry,
@@ -19,6 +21,8 @@ import type {
   TerminalEvent,
   TransferEvent,
   TransferRequest,
+  TunnelInfo,
+  TunnelRequest,
   UpdateInfo,
   UpdateProgress,
   VncInfo,
@@ -39,6 +43,8 @@ export const api = {
   rename: (session: SessionId, from: string, to: string) =>
     invoke<void>('rename', { session, from, to }),
   delete: (session: SessionId, paths: string[]) => invoke<void>('delete', { session, paths }),
+  setPermissions: (session: SessionId, paths: string[], chmod: Chmod) =>
+    invoke<ChmodReport>('set_permissions', { session, paths, chmod }),
   readPreview: (session: SessionId, path: string, fromEnd: boolean) =>
     invoke<FilePreview>('read_preview', { session, path, fromEnd }),
   /** Returns the path of the file the editor opened (a local copy for remote files). */
@@ -89,6 +95,11 @@ export const api = {
     invoke<void>('vnc_pointer', { id, x, y, buttons }),
   vncClipboard: (id: number, text: string) => invoke<void>('vnc_clipboard', { id, text }),
   vncClose: (id: number) => invoke<void>('vnc_close', { id }),
+
+  /** `attempt` is as for `connect`. */
+  openTunnel: (request: TunnelRequest, attempt: number) => invoke<TunnelInfo>('tunnel_open', { attempt, request }),
+  listTunnels: () => invoke<TunnelInfo[]>('list_tunnels'),
+  closeTunnel: (id: number) => invoke<void>('tunnel_close', { id }),
 
   answerPrompt: (id: number, answer: PromptAnswer) => invoke<void>('answer_prompt', { id, answer }),
 

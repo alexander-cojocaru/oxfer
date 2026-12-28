@@ -9,11 +9,11 @@ use oxfer_config::MemoryStore;
 use oxfer_core::LocalFs;
 use oxfer_dragout::Payload;
 use oxfer_gui::service::{
-    AuthDto, ConflictChoice, ConnectEnv, ConnectRequest, CredentialDto, EntryKindDto, EventSink,
-    HostKeyChoice, OverwriteDto, ProfileDto, ProfileStore, Prompt, PromptAnswer, PromptBroker,
-    PromptEvent, ProtocolDto, QuickAuth, QuickConnect, ScriptedPrompter, SecretKind,
-    SessionManager, TerminalEvent, TerminalSink, TransferEvent, TransferOptionsDto,
-    TransferRequest, LOCAL_SESSION,
+    AuthDto, ChmodDto, ConflictChoice, ConnectEnv, ConnectRequest, CredentialDto, EntryKindDto,
+    EventSink, HostKeyChoice, OverwriteDto, ProfileDto, ProfileStore, Prompt, PromptAnswer,
+    PromptBroker, PromptEvent, ProtocolDto, QuickAuth, QuickConnect, ScriptedPrompter, SecretKind,
+    SecretString, SessionManager, TerminalEvent, TerminalSink, TransferEvent, TransferOptionsDto,
+    TransferRequest, TunnelRequest, LOCAL_SESSION,
 };
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 
@@ -197,6 +197,25 @@ async fn file_operations() {
         svc.delete(&f.remote, &["/".into()]).await.unwrap_err().code,
         "invalid"
     );
+    // permissions, only ever inside the temporary directory of this test
+    let chmod = |mode, recursive| ChmodDto {
+        mode,
+        keep_special: true,
+        recursive,
+        dirs_executable: true,
+    };
+    let target = [f.p("src/new")];
+    let report = svc
+        .set_permissions(&f.remote, &target, chmod(0o755, true))
+        .await
+        .unwrap();
+    assert_eq!(report.failed, 0);
+    assert!(report.changed >= 1);
+    let e = svc
+        .set_permissions(&f.remote, &target, chmod(0o10000, false))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "invalid");
 
     // sessions
     assert_eq!(
@@ -725,6 +744,7 @@ async fn sftp_end_to_end_with_host_key_prompt() {
                 remote_dir: Some(work),
                 group: None,
                 credential: None,
+                ssh_via: None,
             },
             None,
             None,
@@ -831,6 +851,7 @@ async fn sftp_end_to_end_with_host_key_prompt() {
                 remote_dir: None,
                 group: None,
                 credential: Some("testkey".into()),
+                ssh_via: None,
             },
             None,
             None,
@@ -1101,6 +1122,7 @@ async fn vnc_screen_with_password_prompts() {
                 remote_dir: None,
                 group: None,
                 credential: None,
+                ssh_via: None,
             },
             None,
             None,
@@ -1427,4 +1449,107 @@ async fn a_lost_connection_is_opened_again() {
         .unwrap();
     assert_eq!(again.id, session.id);
     f.svc.list_dir(&session.id, &dir).await.unwrap();
+}
+
+fn profile(name: &str, protocol: ProtocolDto, port: u16, auth: AuthDto) -> ProfileDto {
+    ProfileDto {
+        name: name.into(),
+        protocol,
+        host: "127.0.0.1".into(),
+        port: Some(port),
+        user: None,
+        auth,
+        remote_dir: None,
+        group: None,
+        credential: None,
+        ssh_via: None,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn vnc_and_tunnels_go_through_an_ssh_profile() {
+    let Some(srv) = oxfer_testutil::Server::start("gui-tunnel") else {
+        eprintln!("skipping: sshd not available");
+        return;
+    };
+    let f = fixture_with_env(ConnectEnv {
+        known_hosts: Some(srv.known_hosts()),
+        ssh_config: Some(srv.dir.path().join("no-config")),
+        ..ConnectEnv::default()
+    });
+    let mut server = profile(
+        "server",
+        ProtocolDto::Sftp,
+        srv.port,
+        AuthDto::KeyFile {
+            path: path(&srv.client_key()),
+        },
+    );
+    server.user = Some(srv.user());
+    let profiles = f.svc.profiles();
+    profiles.save(None, server.clone(), None, None).unwrap();
+    let vnc_port = fake_vnc_server().await;
+    let mut screen = profile("screen", ProtocolDto::Vnc, vnc_port, AuthDto::Password);
+    screen.ssh_via = Some("server".into());
+    profiles
+        .save(None, screen, Some(SecretString("secret".into())), None)
+        .unwrap();
+
+    // Renaming the SSH profile keeps the screen pointing at it.
+    server.name = "box".into();
+    profiles.save(Some("server"), server, None, None).unwrap();
+    let saved = profiles.list().unwrap();
+    let screen = saved.iter().find(|p| p.name == "screen").unwrap();
+    assert_eq!(screen.ssh_via.as_deref(), Some("box"));
+
+    let prompter = ScriptedPrompter::new([PromptAnswer::HostKey {
+        decision: HostKeyChoice::AcceptAndSave,
+    }]);
+    let sink: Arc<dyn oxfer_gui::service::VncSink> = Arc::new(|_: Vec<u8>| {});
+    let request = ConnectRequest::Profile {
+        name: "screen".into(),
+    };
+    let info = f
+        .svc
+        .vnc_open(1, request, prompter.clone(), sink)
+        .await
+        .unwrap();
+    assert!(matches!(&prompter.asked()[..], [Prompt::HostKey { .. }]));
+    f.svc.vnc_close(info.id).unwrap();
+
+    let request = TunnelRequest {
+        profile: "box".into(),
+        local_port: None,
+        host: "127.0.0.1".into(),
+        port: srv.port,
+    };
+    let tunnel = f
+        .svc
+        .tunnel_open(2, request.clone(), ScriptedPrompter::new([]))
+        .await
+        .unwrap();
+    let mut through = tokio::net::TcpStream::connect(("127.0.0.1", tunnel.local_port))
+        .await
+        .unwrap();
+    let mut banner = [0; 4];
+    tokio::io::AsyncReadExt::read_exact(&mut through, &mut banner)
+        .await
+        .unwrap();
+    assert_eq!(&banner, b"SSH-");
+    assert_eq!(f.svc.tunnels(), std::slice::from_ref(&tunnel));
+
+    // The port is taken: reported before signing in.
+    let busy = TunnelRequest {
+        local_port: Some(tunnel.local_port),
+        ..request
+    };
+    let e = f
+        .svc
+        .tunnel_open(3, busy, ScriptedPrompter::new([]))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "io");
+
+    f.svc.tunnel_close(tunnel.id);
+    assert!(f.svc.tunnels().is_empty());
 }

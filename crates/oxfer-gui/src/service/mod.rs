@@ -13,10 +13,11 @@ mod profiles;
 mod prompt;
 mod terminal;
 mod transfers;
+mod tunnel;
 mod vnc;
 
 pub use connect::{ConnectEnv, ConnectRequest, QuickAuth, QuickConnect};
-pub use dto::{EntryDto, EntryKindDto, ProtocolDto, SessionInfo};
+pub use dto::{ChmodDto, ChmodReportDto, EntryDto, EntryKindDto, ProtocolDto, SessionInfo};
 pub use editor::{system_opener, FilePreview, Opener, EDIT_LIMIT, PREVIEW_LIMIT};
 pub use error::{ServiceError, ServiceResult};
 pub use manager::{SessionManager, LOCAL_SESSION};
@@ -30,4 +31,5 @@ pub use transfers::{
     EventSink, OverwriteDto, SkippedDto, TransferEvent, TransferOptionsDto, TransferRequest,
     PROGRESS_INTERVAL,
 };
+pub use tunnel::{TunnelInfo, TunnelRequest};
 pub use vnc::{VncInfo, VncSink};
