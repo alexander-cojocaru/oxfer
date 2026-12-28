@@ -3,7 +3,7 @@
 All notable changes to oxfer. The newest release comes first. This file is
 shown in the desktop app (version number in the status bar).
 
-## Unreleased
+## 0.8.5 - 2026-12-28
 
 - A lost SFTP connection (after sleep or a network change) is noticed within
   about a minute and opened again on the next action in the desktop app.
