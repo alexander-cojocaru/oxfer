@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import App from './App.svelte';
 import { api } from './lib/api';
+import { shortcuts } from './lib/shortcuts.svelte';
 import type { Profile, PromptEvent, TransferEvent } from './lib/types';
 
 let transferCb: ((e: TransferEvent) => void) | undefined;
@@ -71,6 +72,38 @@ describe('App (smoke)', () => {
       destDir: '/home/u/docs',
       options: { overwrite: 'ask' },
     });
+  });
+
+  it('F5 in a file list starts one transfer, and copy and paste start another', async () => {
+    vi.mocked(api.startTransfer).mockClear();
+    render(App);
+    await waitFor(() => expect(screen.getAllByText('docs')).toHaveLength(2));
+    await fireEvent.dblClick(screen.getAllByText('docs')[1]);
+    await waitFor(() => expect(screen.getAllByLabelText('Local /home/u/docs')).toHaveLength(1));
+    const [left, right] = screen.getAllByRole('grid');
+    await fireEvent.click(screen.getAllByText('notes.txt')[0]);
+    await fireEvent.keyDown(left, { key: 'F5' });
+    expect(api.startTransfer).toHaveBeenCalledTimes(1);
+
+    await fireEvent.keyDown(left, { key: 'c', ctrlKey: true });
+    await fireEvent.keyDown(right, { key: 'v', ctrlKey: true });
+    expect(api.startTransfer).toHaveBeenCalledTimes(2);
+    expect(api.startTransfer).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sources: ['/home/u/notes.txt'], destDir: '/home/u/docs' }),
+    );
+  });
+
+  it('switches to the Finder layout in the shortcuts dialog', async () => {
+    render(App);
+    await waitFor(() => expect(screen.getAllByText('notes.txt')).toHaveLength(2));
+    await fireEvent.keyDown(window, { key: 'F1' });
+    await fireEvent.click(screen.getByRole('radio', { name: 'macOS (Finder)' }));
+    await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
+    await fireEvent.click(screen.getAllByText('notes.txt')[0]);
+    await fireEvent.keyDown(screen.getAllByRole('grid')[0], { key: 'Enter' });
+    expect(screen.getByRole('dialog', { name: 'Rename' })).toBeTruthy();
+    localStorage.clear();
+    shortcuts.layout = 'windows';
   });
 
   it('mouse back/forward buttons walk the folder history of the pane', async () => {

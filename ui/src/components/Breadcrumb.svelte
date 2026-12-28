@@ -2,6 +2,7 @@
   import { tick } from 'svelte';
   import { breadcrumbs } from '../lib/files';
   import { t } from '../lib/i18n';
+  import { shortcuts } from '../lib/shortcuts.svelte';
 
   let { path, onnavigate }: { path: string; onnavigate: (path: string) => void } = $props();
 
@@ -58,7 +59,7 @@
           </li>
         {/each}
       </ol>
-      <button type="button" class="edit" aria-label={t('editPath')} title="{t('editPath')} (Ctrl+L)" onclick={edit}
+      <button type="button" class="edit" aria-label={t('editPath')} title={shortcuts.title(t('editPath'), 'editPath')} onclick={edit}
       ></button>
     </nav>
   {/if}
