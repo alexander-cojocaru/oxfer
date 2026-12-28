@@ -1290,3 +1290,77 @@ async fn cancel_closes_the_host_key_question() {
     assert_eq!(broker.pending(), 0);
     assert!(!srv.known_hosts().exists(), "the key must not be saved");
 }
+
+/// Forwards to `target` until told to drop every open connection.
+async fn droppable_proxy(target: u16) -> (u16, tokio::sync::broadcast::Sender<()>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (drop_all, _) = tokio::sync::broadcast::channel(1);
+    let drops = drop_all.clone();
+    tokio::spawn(async move {
+        while let Ok((mut client, _)) = listener.accept().await {
+            let mut dropped = drops.subscribe();
+            tokio::spawn(async move {
+                let mut server = tokio::net::TcpStream::connect(("127.0.0.1", target))
+                    .await
+                    .unwrap();
+                tokio::select! {
+                    _ = tokio::io::copy_bidirectional(&mut client, &mut server) => {}
+                    _ = dropped.recv() => {}
+                }
+            });
+        }
+    });
+    (port, drop_all)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_connection_is_opened_again() {
+    let srv = server!("gui-reconnect");
+    let empty_cfg = srv.dir.path().join("ssh_config");
+    std::fs::write(&empty_cfg, "").unwrap();
+    let f = fixture_with_env(ConnectEnv {
+        ssh_config: Some(empty_cfg),
+        known_hosts: Some(srv.known_hosts()),
+        use_default_identities: false,
+    });
+    let (port, drop_all) = droppable_proxy(srv.port).await;
+    let quick = QuickConnect {
+        protocol: ProtocolDto::Sftp,
+        host: "127.0.0.1".into(),
+        port: Some(port),
+        user: Some(srv.user()),
+        auth: QuickAuth::KeyFile,
+        password: None,
+        key_path: Some(path(&srv.client_key())),
+        remote_dir: None,
+        insecure_tls: false,
+        credential: None,
+    };
+    let prompter = ScriptedPrompter::new([PromptAnswer::HostKey {
+        decision: HostKeyChoice::AcceptAndSave,
+    }]);
+    let session = f
+        .svc
+        .connect(ConnectRequest::Quick(quick.clone()), prompter.clone())
+        .await
+        .unwrap();
+    let dir = path(srv.work().as_path());
+    f.svc.list_dir(&session.id, &dir).await.unwrap();
+
+    // A file operation reconnects on its own.
+    drop_all.send(()).unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    f.svc.list_dir(&session.id, &dir).await.unwrap();
+
+    // So does connecting again, which keeps the session.
+    drop_all.send(()).unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let again = f
+        .svc
+        .connect(ConnectRequest::Quick(quick), prompter)
+        .await
+        .unwrap();
+    assert_eq!(again.id, session.id);
+    f.svc.list_dir(&session.id, &dir).await.unwrap();
+}

@@ -70,7 +70,7 @@ describe('App (smoke)', () => {
       dstSession: 'local',
       sources: ['/home/u/notes.txt'],
       destDir: '/home/u/docs',
-      options: { overwrite: 'ask' },
+      options: { overwrite: 'ask', concurrency: 8 },
     });
   });
 
