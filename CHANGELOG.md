@@ -5,6 +5,11 @@ shown in the desktop app (version number in the status bar).
 
 ## Unreleased
 
+- Transfers with thousands of files no longer freeze the window.
+- The desktop app copies 8 files at a time instead of 4, which is much faster
+  for many small files over a slow line. "Parallel" in the toolbar changes it.
+- Opening a folder starts at the top of the list; going up one level scrolls to
+  the folder you came from.
 - Connecting can be cancelled: next to the profile in the sidebar, in the quick
   connect dialog and while a remote screen is being opened.
 - SFTP connections to a server that does not answer now give up after 30

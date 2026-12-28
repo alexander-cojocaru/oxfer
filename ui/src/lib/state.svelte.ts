@@ -1,6 +1,7 @@
 // Global reactive application state (Svelte 5 runes).
 
 import { api, errorMessage } from './api';
+import { loadSize, PARALLEL } from './layout';
 import { emptyQueue, reduceTransfers, removeFinished, type QueueState } from './transfers';
 import type { Credential, OverwritePolicy, Profile, Prompt, PromptAnswer, SessionInfo, TransferEvent } from './types';
 
@@ -23,10 +24,14 @@ class AppState {
   sessions = $state<SessionInfo[]>([]);
   profiles = $state<Profile[]>([]);
   credentials = $state<Credential[]>([]);
-  queue = $state<QueueState>(emptyQueue);
+  // raw: the reducer replaces the whole object, and a deep proxy makes its
+  // copies far too slow for transfers with thousands of files
+  queue = $state.raw<QueueState>(emptyQueue);
   prompts = $state<OpenPrompt[]>([]);
   toasts = $state<Toast[]>([]);
   overwrite = $state<OverwritePolicy>('ask');
+  /** Files transferred at the same time. */
+  concurrency = $state(loadSize(PARALLEL));
   status = $state('');
 
   toast(kind: ToastKind, message: string, timeoutMs = kind === 'error' ? 9000 : 4000): void {

@@ -108,6 +108,13 @@ function sampleSpeed(t: TransferView, now: number): TransferView {
   return { ...t, speed: Math.max(0, speed), sampleAt: now, sampleBytes: t.bytesDone };
 }
 
+/** Forget a job that is over, so copying the maps does not grow with the file count. */
+function forget(t: TransferView, jobId: number): Pick<TransferView, 'sizes' | 'progress'> {
+  const { [jobId]: _size, ...sizes } = t.sizes;
+  const { [jobId]: _done, ...progress } = t.progress;
+  return { sizes, progress };
+}
+
 function withoutActive(t: TransferView, jobId: number): Record<number, JobView> {
   const { [jobId]: _gone, ...rest } = t.active;
   return rest;
@@ -163,7 +170,7 @@ function step(t: TransferView, ev: TransferEvent, now: number): TransferView {
     case 'finished': {
       const next = setProgress(t, ev.jobId, ev.bytes);
       return sampleSpeed(
-        { ...next, completedFiles: next.completedFiles + 1, active: withoutActive(next, ev.jobId) },
+        { ...next, ...forget(next, ev.jobId), completedFiles: next.completedFiles + 1, active: withoutActive(next, ev.jobId) },
         now,
       );
     }
@@ -171,6 +178,7 @@ function step(t: TransferView, ev: TransferEvent, now: number): TransferView {
       const next = setProgress(t, ev.jobId, 0);
       return {
         ...next,
+        ...forget(next, ev.jobId),
         skippedFiles: next.skippedFiles + 1,
         bytesSkipped: next.bytesSkipped + (next.sizes[ev.jobId] ?? 0),
         active: withoutActive(next, ev.jobId),
@@ -181,6 +189,7 @@ function step(t: TransferView, ev: TransferEvent, now: number): TransferView {
       const next = ev.jobId === null ? t : setProgress(t, ev.jobId, 0);
       return {
         ...next,
+        ...(ev.jobId === null ? {} : forget(next, ev.jobId)),
         failedFiles: next.failedFiles + 1,
         active: ev.jobId === null ? next.active : withoutActive(next, ev.jobId),
         log: [...next.log, { kind: 'failed', path: ev.path, message: ev.error }],

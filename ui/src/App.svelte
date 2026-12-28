@@ -21,7 +21,7 @@
   import { parentPath } from './lib/files';
   import { t } from './lib/i18n';
   import { isActive, totalSpeed } from './lib/transfers';
-  import { clamp, loadSize, QUEUE, saveSize, SIDEBAR, SPLIT } from './lib/layout';
+  import { clamp, loadSize, PARALLEL, QUEUE, saveSize, SIDEBAR, SPLIT } from './lib/layout';
   import Splitter from './components/Splitter.svelte';
   import {
     LOCAL_SESSION,
@@ -70,6 +70,10 @@
   function setQueueH(v: number) {
     queueH = Math.round(clamp(v, QUEUE.min, QUEUE.max));
     saveSize(QUEUE.key, queueH);
+  }
+  function setConcurrency(v: number) {
+    app.concurrency = v;
+    saveSize(PARALLEL.key, v);
   }
   function dragSidebar(x: number) {
     if (appEl) setSidebarW(x - appEl.getBoundingClientRect().left - 8);
@@ -215,7 +219,7 @@
         dstSession: dst,
         sources: intent.paths,
         destDir: intent.destDir,
-        options: { overwrite: app.overwrite },
+        options: { overwrite: app.overwrite, concurrency: app.concurrency },
       });
       queueOpen = true;
     } catch (e) {
@@ -318,6 +322,18 @@
       <select bind:value={app.overwrite} aria-label={t('whenExists')}>
         {#each policies as p (p.value)}
           <option value={p.value}>{p.label}</option>
+        {/each}
+      </select>
+    </label>
+    <label class="policy" title={t('parallelHint')}>
+      <span class="hide-narrow">{t('parallel')}</span>
+      <select
+        value={app.concurrency}
+        aria-label={t('parallelHint')}
+        onchange={(e) => setConcurrency(Number(e.currentTarget.value))}
+      >
+        {#each [1, 2, 4, 8, 16] as n (n)}
+          <option value={n}>{n}</option>
         {/each}
       </select>
     </label>

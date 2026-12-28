@@ -173,6 +173,8 @@ const en = {
   overwriteSkip: 'Skip',
   overwriteNewer: 'If newer',
   whenExists: 'If file exists',
+  parallel: 'Parallel',
+  parallelHint: 'Files transferred at the same time',
   statusPlanning: 'Preparing',
   statusRunning: 'Running',
   statusPaused: 'Paused',
