@@ -55,6 +55,8 @@ struct TransferEntry {
     control: Control,
     cancel: CancellationToken,
     state: Arc<Mutex<TransferState>>,
+    /// Downloads into a folder that only existed for a drag.
+    temporary: bool,
 }
 
 /// Owns all connections and transfers. Has no UI dependencies: questions go
@@ -95,7 +97,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn check_path(path: &str) -> ServiceResult<RemotePath> {
+pub(super) fn check_path(path: &str) -> ServiceResult<RemotePath> {
     if path.is_empty() || path.contains('\0') {
         return Err(ServiceError::invalid(format!("invalid path {path:?}")));
     }
@@ -285,7 +287,7 @@ impl SessionManager {
         v
     }
 
-    fn fs(&self, session: &str) -> ServiceResult<Arc<dyn RemoteFs>> {
+    pub(super) fn fs(&self, session: &str) -> ServiceResult<Arc<dyn RemoteFs>> {
         self.sessions
             .read()
             .unwrap_or_else(|e| e.into_inner())
@@ -591,6 +593,7 @@ impl SessionManager {
                 control: control.clone(),
                 cancel: cancel.clone(),
                 state: state.clone(),
+                temporary: false,
             },
         );
         self.sink.emit(TransferEvent::Queued {
@@ -712,10 +715,30 @@ impl SessionManager {
         self.with_transfer(id, |t| Ok(lock(&t.state).done))
     }
 
+    pub(super) fn forbid_retry(&self, id: u64) {
+        if let Some(t) = lock(&self.transfers).get_mut(&id) {
+            t.temporary = true;
+        }
+    }
+
+    /// Whether a finished transfer copied everything it was meant to.
+    pub(super) fn transfer_succeeded(&self, id: u64) -> bool {
+        self.with_transfer(id, |t| {
+            let st = lock(&t.state);
+            Ok(!st.plan_failed
+                && !t.cancel.is_cancelled()
+                && st.jobs.iter().all(|j| st.settled.contains(&j.id)))
+        })
+        .unwrap_or(false)
+    }
+
     /// Run the files of a finished transfer that did not complete (failed or
     /// cancelled) again, as a new transfer.
     pub async fn retry_transfer(&self, id: u64, prompter: Arc<dyn Prompter>) -> ServiceResult<u64> {
         let (req, plan) = self.with_transfer(id, |t| {
+            if t.temporary {
+                return Err(ServiceError::invalid("drag the files out again"));
+            }
             let st = lock(&t.state);
             if !st.done {
                 return Err(ServiceError::invalid("the transfer is still running"));

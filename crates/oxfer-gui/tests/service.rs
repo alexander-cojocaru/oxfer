@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use oxfer_config::MemoryStore;
 use oxfer_core::LocalFs;
+use oxfer_dragout::Payload;
 use oxfer_gui::service::{
     AuthDto, ConflictChoice, ConnectEnv, ConnectRequest, CredentialDto, EntryKindDto, EventSink,
     HostKeyChoice, OverwriteDto, ProfileDto, ProfileStore, Prompt, PromptAnswer, PromptBroker,
@@ -1269,4 +1270,67 @@ async fn cancel_closes_the_host_key_question() {
     assert_eq!(closed, Some(PromptEvent::Closed { id }));
     assert_eq!(broker.pending(), 0);
     assert!(!srv.known_hosts().exists(), "the key must not be saved");
+}
+
+/// Dragging remote files out: nothing is downloaded until the drop target
+/// asks, and then exactly the listed files arrive.
+#[tokio::test(flavor = "multi_thread")]
+async fn dragged_remote_files_are_downloaded_on_drop() {
+    let mut f = fixture();
+    f.write("src/one.txt", "one");
+    f.write("src/sub/two.txt", "two");
+    let paths = [f.p("src/one.txt"), f.p("src/sub")];
+    let payload = f
+        .svc
+        .drag_payload(&f.remote, &paths, Arc::new(ScriptedPrompter::default()))
+        .await
+        .unwrap();
+    let Payload::Promise(promise) = payload else {
+        panic!("remote files must be promised");
+    };
+    assert!(f.events.try_recv().is_err());
+
+    let target = f.dir.path().join("dst");
+    let into = target.clone();
+    let tree = tokio::task::spawn_blocking(move || {
+        let tree = promise.tree().unwrap();
+        promise.fetch(&[0, 1], &into).unwrap();
+        tree
+    })
+    .await
+    .unwrap();
+    let listed: Vec<(String, bool, u64)> = tree
+        .iter()
+        .map(|e| (e.path.join("/"), e.is_dir, e.size))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("one.txt".to_string(), false, 3),
+            ("sub".to_string(), true, 0),
+            ("sub/two.txt".to_string(), false, 3),
+        ]
+    );
+    assert_eq!(f.read("dst/one.txt"), "one");
+    assert_eq!(f.read("dst/sub/two.txt"), "two");
+
+    // Retrying would write into a folder that only existed for the drag.
+    f.wait_done(1).await;
+    let retry = f
+        .svc
+        .retry_transfer(1, Arc::new(ScriptedPrompter::default()))
+        .await;
+    assert!(retry.is_err());
+}
+
+#[tokio::test]
+async fn dragged_local_files_are_handed_over_as_they_are() {
+    let f = fixture();
+    let paths = [f.p("src")];
+    let payload = f
+        .svc
+        .drag_payload(LOCAL_SESSION, &paths, Arc::new(ScriptedPrompter::default()))
+        .await
+        .unwrap();
+    assert!(matches!(payload, Payload::Files(p) if p == [f.dir.path().join("src")]));
 }

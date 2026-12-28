@@ -26,6 +26,7 @@ oxfer-sftp.workspace = true
 oxfer-ftp.workspace = true
 oxfer-vnc.workspace = true
 oxfer-config = { path = "../oxfer-config" }
+oxfer-dragout = { path = "../oxfer-dragout" }
 anyhow.workspace = true
 async-trait.workspace = true
 tokio.workspace = true

@@ -25,6 +25,9 @@
     type Selection,
   } from '../lib/selection';
   import { t } from '../lib/i18n';
+  import { dropzone, pressDrag, type Drag, type DropZone } from '../lib/drag.svelte';
+  import { app } from '../lib/state.svelte';
+  import { baseName } from '../lib/files';
   import { shortcuts } from '../lib/shortcuts.svelte';
   import type { Entry } from '../lib/types';
 
@@ -45,7 +48,7 @@
     onopen,
     onup,
     oncontextmenu,
-    ondragstartrow,
+    dragPayload,
     ondropitems,
     onkeyaction,
   }: {
@@ -60,8 +63,9 @@
     onopen: (e: Entry) => void;
     onup?: () => void;
     oncontextmenu?: (ev: MouseEvent, entry: Entry | null) => void;
-    ondragstartrow?: (ev: DragEvent, entry: Entry) => void;
-    ondropitems?: (ev: DragEvent, target: Entry | null) => void;
+    /** What dragging this row takes along. */
+    dragPayload?: (entry: Entry) => Extract<Drag, { kind: 'files' }> | null;
+    ondropitems?: (drag: Extract<Drag, { kind: 'files' }>, target: Entry | null) => void;
     onkeyaction?: (action: KeyAction) => void;
   } = $props();
 
@@ -147,25 +151,33 @@
     return sort.dir === 'asc' ? 'ascending' : 'descending';
   }
 
-  function hasOurData(e: DragEvent) {
-    return e.dataTransfer?.types.includes('application/x-oxfer') ?? false;
+  function onrowpress(e: PointerEvent, entry: Entry) {
+    pressDrag(
+      e,
+      () => {
+        const drag = dragPayload?.(entry);
+        if (!drag) return null;
+        if (!selection.selected.has(entry.path)) onselectionchange(click(selection, keys, entry.path));
+        viewport?.focus();
+        const label = drag.paths.length === 1 ? baseName(drag.paths[0]) : t('deleteMany', { count: drag.paths.length });
+        return { drag, label };
+      },
+      (err) => app.error(err),
+    );
   }
 
-  function ondragover(e: DragEvent, target: Entry | null) {
-    if (!hasOurData(e)) return;
-    e.preventDefault();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
-    dragOver = true;
-    dropTarget = target && target.kind === 'dir' ? target.path : null;
-  }
-
-  function ondrop(e: DragEvent, target: Entry | null) {
-    if (!hasOurData(e)) return;
-    e.preventDefault();
-    e.stopPropagation();
-    dragOver = false;
-    dropTarget = null;
-    ondropitems?.(e, target && target.kind === 'dir' ? target : null);
+  /** A drop zone for files: a folder row, or (without one) the whole list. */
+  function zone(folder: Entry | null): DropZone {
+    return {
+      accepts: (drag) => drag?.kind === 'files' && (!folder || folder.kind === 'dir'),
+      over: (active) => {
+        if (folder) dropTarget = active ? folder.path : null;
+        else dragOver = active;
+      },
+      drop: (drag) => {
+        if (drag.kind === 'files') ondropitems?.(drag, folder);
+      },
+    };
   }
 
   function icon(e: Entry) {
@@ -200,11 +212,8 @@
     onscroll={() => (scrollTop = viewport?.scrollTop ?? 0)}
     {onkeydown}
     oncontextmenu={onbackgroundcontext}
-    ondragover={(e) => ondragover(e, null)}
-    ondragleave={(e) => {
-      if (e.currentTarget === e.target) dragOver = false;
-    }}
-    ondrop={(e) => ondrop(e, null)}
+    use:dropzone={zone(null)}
+    data-autoscroll
   >
     <div class="spacer" style:height="{entries.length * ROW}px">
       {#each visible as entry, i (entry.path)}
@@ -219,18 +228,13 @@
           aria-rowindex={index + 1}
           aria-selected={selection.selected.has(entry.path)}
           tabindex="-1"
-          draggable="true"
           style:transform="translateY({index * ROW}px)"
           onclick={(e) => onrowclick(e, entry)}
           ondblclick={() => onopen(entry)}
           oncontextmenu={(e) => onrowcontext(e, entry)}
           onkeydown={() => {}}
-          ondragstart={(e) => {
-            if (!selection.selected.has(entry.path)) onselectionchange(click(selection, keys, entry.path));
-            ondragstartrow?.(e, entry);
-          }}
-          ondragover={(e) => ondragover(e, entry)}
-          ondrop={(e) => ondrop(e, entry)}
+          onpointerdown={(e) => onrowpress(e, entry)}
+          use:dropzone={zone(entry)}
         >
           <span class="cell name" role="gridcell">
             <span class="icon" class:dir={entry.kind === 'dir'}><Icon name={icon(entry)} /></span>

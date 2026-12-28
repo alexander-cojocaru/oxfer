@@ -1,10 +1,4 @@
 <script lang="ts" module>
-  export interface DragPayload {
-    session: string;
-    paths: string[];
-  }
-  export const DRAG_TYPE = 'application/x-oxfer';
-
   export interface TransferIntent {
     fromSession: string;
     paths: string[];
@@ -327,30 +321,20 @@
     menu = { x: ev.clientX, y: ev.clientY, items };
   }
 
-  function ondragstartrow(ev: DragEvent, entry: Entry) {
-    if (!session || !ev.dataTransfer) return;
+  function dragPayload(entry: Entry) {
+    if (!session) return null;
     const paths = selection.selected.has(entry.path) ? selectedPaths() : [entry.path];
-    const payload: DragPayload = { session: session.id, paths };
-    ev.dataTransfer.setData(DRAG_TYPE, JSON.stringify(payload));
-    ev.dataTransfer.setData('text/plain', paths.join('\n'));
-    ev.dataTransfer.effectAllowed = 'copy';
+    return { kind: 'files' as const, session: session.id, paths };
   }
 
-  function ondropitems(ev: DragEvent, target: Entry | null) {
+  function ondropitems(drag: { session: string; paths: string[] }, target: Entry | null) {
     if (!session) return;
-    let payload: DragPayload;
-    try {
-      payload = JSON.parse(ev.dataTransfer?.getData(DRAG_TYPE) ?? '');
-    } catch {
-      return;
-    }
-    if (!payload?.paths?.length) return;
     const destDir = target?.path ?? path;
     // dropping onto the same folder of the same session is a no-op
-    if (payload.session === session.id && payload.paths.every((p) => parentPath(p) === destDir)) return;
-    if (target && payload.paths.includes(target.path)) return;
+    if (drag.session === session.id && drag.paths.every((p) => parentPath(p) === destDir)) return;
+    if (target && drag.paths.includes(target.path)) return;
     onactivate();
-    ontransfer({ fromSession: payload.session, paths: payload.paths, destDir });
+    ontransfer({ fromSession: drag.session, paths: drag.paths, destDir });
   }
 
   function copyToClipboard() {
@@ -469,7 +453,7 @@
     onopen={open}
     onup={goUp}
     {oncontextmenu}
-    {ondragstartrow}
+    {dragPayload}
     {ondropitems}
     {onkeyaction}
   />

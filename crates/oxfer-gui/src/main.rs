@@ -182,6 +182,50 @@ async fn start_transfer(state: State<'_, AppState>, request: TransferRequest) ->
     state.svc.start_transfer(request, state.prompter()).await
 }
 
+/// Drags `paths` of `session` out of the window. Has to be called while the
+/// mouse button is still held down.
+#[tauri::command]
+async fn drag_out(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    session: String,
+    paths: Vec<String>,
+) -> CmdResult<()> {
+    let payload = state
+        .svc
+        .drag_payload(&session, &paths, state.prompter())
+        .await?;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    // Native drags have to start on the main thread.
+    app.run_on_main_thread(move || {
+        #[cfg(target_os = "macos")]
+        let view = window.ns_view();
+        #[cfg(not(target_os = "macos"))]
+        let view = {
+            let _ = window;
+            Ok::<_, tauri::Error>(std::ptr::null_mut())
+        };
+        let ended = tx.clone();
+        let result = view.map_err(drag_error).and_then(|view| {
+            let ended = Box::new(move || {
+                let _ = ended.send(Ok(()));
+            });
+            // SAFETY: the pointer comes from the window that is still open.
+            unsafe { oxfer_dragout::start(view, payload, ended) }.map_err(drag_error)
+        });
+        if let Err(e) = result {
+            let _ = tx.send(Err(e));
+        }
+    })
+    .map_err(drag_error)?;
+    rx.recv().await.unwrap_or(Ok(()))
+}
+
+fn drag_error(e: impl std::fmt::Display) -> ServiceError {
+    ServiceError::new("drag", e.to_string())
+}
+
 #[tauri::command]
 fn pause_transfer(state: State<'_, AppState>, id: u64) -> CmdResult<()> {
     state.svc.pause_transfer(id)
@@ -458,6 +502,7 @@ fn main() {
             rename,
             delete,
             start_transfer,
+            drag_out,
             pause_transfer,
             resume_transfer,
             cancel_transfer,

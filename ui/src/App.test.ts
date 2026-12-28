@@ -2,9 +2,11 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { describe, expect, it, vi } from 'vitest';
 import App from './App.svelte';
 import { api } from './lib/api';
+import type { NativeDrag } from './lib/drag.svelte';
 import { shortcuts } from './lib/shortcuts.svelte';
 import type { Profile, PromptEvent, TransferEvent } from './lib/types';
 
+let nativeDragCb: ((e: NativeDrag) => void) | undefined;
 let transferCb: ((e: TransferEvent) => void) | undefined;
 let promptCb: ((e: PromptEvent) => void) | undefined;
 
@@ -28,6 +30,11 @@ vi.mock('./lib/api', () => ({
       transferCb = cb;
       return () => {};
     }),
+    onNativeDrag: vi.fn(async (cb) => {
+      nativeDragCb = cb;
+      return () => {};
+    }),
+    dragOut: vi.fn().mockResolvedValue(undefined),
     onPrompt: vi.fn(async (cb) => {
       promptCb = cb;
       return () => {};
@@ -191,5 +198,21 @@ describe('App (smoke)', () => {
     expect((await screen.findAllByText('Connection to web cancelled')).length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: 'Cancel connecting to web' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Connect web' })).toBeEnabled();
+  });
+});
+
+describe('App drag and drop', () => {
+  it('uploads files dropped from another program into the folder under the pointer', async () => {
+    render(App);
+    await waitFor(() => expect(screen.getAllByText('notes.txt')).toHaveLength(2));
+    vi.mocked(api.startTransfer).mockClear();
+    const folder = screen.getAllByText('docs')[1];
+    document.elementFromPoint = () => folder;
+    nativeDragCb!({ type: 'drop', paths: ['/tmp/photo.jpg'], x: 1, y: 1 });
+    await waitFor(() =>
+      expect(api.startTransfer).toHaveBeenCalledWith(
+        expect.objectContaining({ srcSession: 'local', sources: ['/tmp/photo.jpg'], destDir: '/home/u/docs' }),
+      ),
+    );
   });
 });

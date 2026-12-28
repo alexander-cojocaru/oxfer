@@ -3,6 +3,8 @@
 
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
+import type { NativeDrag } from './drag.svelte';
 import type {
   ConnectRequest,
   Credential,
@@ -99,6 +101,16 @@ export const api = {
   },
   restartApp: () => invoke<void>('restart_app'),
 
+  /** Continues a drag outside the window; resolves when it has ended. */
+  dragOut: (session: string, paths: string[]) => invoke<void>('drag_out', { session, paths }),
+  /** Files dragged over or dropped onto the window; positions in CSS pixels. */
+  onNativeDrag: (cb: (e: NativeDrag) => void): Promise<UnlistenFn> =>
+    getCurrentWebview().onDragDropEvent(({ payload }) => {
+      if (payload.type === 'leave') return cb(payload);
+      // macOS reports logical pixels even though they are typed as physical.
+      const scale = navigator.userAgent.includes('Windows') ? window.devicePixelRatio : 1;
+      cb({ ...payload, x: payload.position.x / scale, y: payload.position.y / scale });
+    }),
   onTransferEvent: (cb: (e: TransferEvent) => void): Promise<UnlistenFn> =>
     listen<TransferEvent>('transfer-event', (e) => cb(e.payload)),
   onTerminalEvent: (cb: (e: TerminalEvent) => void): Promise<UnlistenFn> =>
