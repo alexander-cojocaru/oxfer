@@ -2,13 +2,16 @@
 //! Mirrors `oxfer-cli`'s connect logic, but every question goes through a
 //! [`Prompter`].
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use oxfer_config::{AuthMethod, Profile, Protocol, SshConfig};
 use oxfer_core::{Error as CoreError, RemoteFs, RemotePath};
 use oxfer_ftp::{FtpConnectOptions, FtpFs, TlsMode};
-use oxfer_sftp::{Auth, ConnectOptions, HostKeyDecision, HostKeyPrompt, HostKeyVerifier, SftpFs};
+use oxfer_sftp::{
+    Auth, ConnectOptions, HostKeyDecision, HostKeyPrompt, HostKeyVerifier, SftpFs, SshTunnel,
+};
 use serde::Deserialize;
 
 use super::dto::ProtocolDto;
@@ -220,6 +223,23 @@ fn default_keys() -> Vec<PathBuf> {
         .collect()
 }
 
+/// What signing in to an SSH server produces.
+pub(crate) trait Dial: Sized {
+    fn dial(o: ConnectOptions) -> impl Future<Output = oxfer_core::Result<Self>> + Send;
+}
+
+impl Dial for SftpFs {
+    fn dial(o: ConnectOptions) -> impl Future<Output = oxfer_core::Result<Self>> + Send {
+        SftpFs::connect(o)
+    }
+}
+
+impl Dial for SshTunnel {
+    fn dial(o: ConnectOptions) -> impl Future<Output = oxfer_core::Result<Self>> + Send {
+        SshTunnel::connect(o)
+    }
+}
+
 struct SftpTarget<'a> {
     env: &'a ConnectEnv,
     host: String,
@@ -246,27 +266,27 @@ fn prepare_jump(
 }
 
 impl SftpTarget<'_> {
-    async fn try_auth(&self, auth: Auth) -> oxfer_core::Result<SftpFs> {
+    async fn try_auth<T: Dial>(&self, auth: Auth) -> oxfer_core::Result<T> {
         let mut o = ConnectOptions::new(self.host.clone(), self.user.clone(), auth);
         o.port = self.port;
         o.known_hosts = self.env.known_hosts.clone();
         o.verifier = self.verifier.clone();
         o.jump = self.jump.clone();
-        SftpFs::connect(o).await
+        T::dial(o).await
     }
 
     /// Try `candidates` in order; `explicit_key` candidates may ask for a
     /// passphrase; finally ask for a password if `password_fallback`.
-    async fn connect(
+    async fn connect<T: Dial>(
         &self,
         candidates: Vec<Auth>,
         explicit_key: bool,
         password_fallback: bool,
         prompter: &dyn Prompter,
-    ) -> ServiceResult<SftpFs> {
+    ) -> ServiceResult<T> {
         let mut last_err: Option<CoreError> = None;
         for auth in candidates {
-            match self.try_auth(auth.clone()).await {
+            match self.try_auth::<T>(auth.clone()).await {
                 Ok(fs) => return Ok(fs),
                 Err(CoreError::Auth(m)) if explicit_key && m.starts_with("cannot load key") => {
                     let Auth::Key { path, .. } = auth else {
@@ -454,42 +474,9 @@ async fn connect_profile(
 ) -> ServiceResult<Connected> {
     let (fs, key): (Arc<dyn RemoteFs>, String) = match profile.protocol {
         Protocol::Sftp => {
-            // SshConfig is not Send: keep it out of the awaits below.
-            let (opts, password_fallback) = {
-                let ssh = env.ssh_config();
-                let secrets = profiles.secrets();
-                match profile.to_sftp_options(secrets, Some(&ssh)) {
-                    Ok(o) => (o, profile.auth == AuthMethod::Password),
-                    Err(oxfer_config::Error::InteractiveAuth(_))
-                    | Err(oxfer_config::Error::MissingSecret(_)) => {
-                        let mut p = profile.clone();
-                        p.auth = AuthMethod::Agent;
-                        (p.to_sftp_options(secrets, Some(&ssh))?, true)
-                    }
-                    Err(e) => return Err(e.into()),
-                }
-            };
-            let candidates = match profile.auth {
-                AuthMethod::Interactive => vec![],
-                AuthMethod::Password if password_fallback && matches!(opts.auth, Auth::Agent) => {
-                    vec![]
-                }
-                _ => vec![opts.auth.clone()],
-            };
-            let verifier = host_key_verifier(prompter.clone());
-            let target = SftpTarget {
-                env,
-                host: opts.host.clone(),
-                port: opts.port,
-                user: opts.user.clone(),
-                jump: prepare_jump(opts.jump.clone(), env, &verifier),
-                verifier,
-            };
-            let explicit_key = matches!(profile.auth, AuthMethod::KeyFile { .. });
-            let fs = target
-                .connect(candidates, explicit_key, password_fallback, &*prompter)
-                .await?;
-            let key = server_key(Protocol::Sftp, &target.user, &target.host, target.port);
+            let (fs, user, host, port) =
+                dial_profile::<SftpFs>(env, profiles, profile, prompter).await?;
+            let key = server_key(Protocol::Sftp, &user, &host, port);
             (Arc::new(fs), key)
         }
         proto => {
@@ -528,6 +515,69 @@ async fn connect_profile(
         start_dir: profile.remote_dir.clone(),
         key,
     })
+}
+
+/// Sign in to the SSH server of an SFTP profile; also returns the user, host
+/// and port actually used.
+async fn dial_profile<T: Dial>(
+    env: &ConnectEnv,
+    profiles: &ProfileStore,
+    profile: &Profile,
+    prompter: Arc<dyn Prompter>,
+) -> ServiceResult<(T, String, String, u16)> {
+    // SshConfig is not Send: keep it out of the awaits below.
+    let (opts, password_fallback) = {
+        let ssh = env.ssh_config();
+        let secrets = profiles.secrets();
+        match profile.to_sftp_options(secrets, Some(&ssh)) {
+            Ok(o) => (o, profile.auth == AuthMethod::Password),
+            Err(oxfer_config::Error::InteractiveAuth(_))
+            | Err(oxfer_config::Error::MissingSecret(_)) => {
+                let mut p = profile.clone();
+                p.auth = AuthMethod::Agent;
+                (p.to_sftp_options(secrets, Some(&ssh))?, true)
+            }
+            Err(e) => return Err(e.into()),
+        }
+    };
+    let candidates = match profile.auth {
+        AuthMethod::Interactive => vec![],
+        AuthMethod::Password if password_fallback && matches!(opts.auth, Auth::Agent) => {
+            vec![]
+        }
+        _ => vec![opts.auth.clone()],
+    };
+    let verifier = host_key_verifier(prompter.clone());
+    let target = SftpTarget {
+        env,
+        host: opts.host.clone(),
+        port: opts.port,
+        user: opts.user.clone(),
+        jump: prepare_jump(opts.jump.clone(), env, &verifier),
+        verifier,
+    };
+    let explicit_key = matches!(profile.auth, AuthMethod::KeyFile { .. });
+    let fs = target
+        .connect::<T>(candidates, explicit_key, password_fallback, &*prompter)
+        .await?;
+    Ok((fs, target.user, target.host, target.port))
+}
+
+/// A forwarding connection through the SSH server of the SFTP profile `name`.
+pub(crate) async fn open_tunnel(
+    env: &ConnectEnv,
+    profiles: &ProfileStore,
+    name: &str,
+    prompter: Arc<dyn Prompter>,
+) -> ServiceResult<SshTunnel> {
+    let profile = profiles.get(name)?;
+    if profile.protocol != Protocol::Sftp {
+        return Err(ServiceError::invalid(format!(
+            "{name:?} is not an SFTP profile, so it cannot open an SSH tunnel"
+        )));
+    }
+    let (tunnel, ..) = dial_profile(env, profiles, &profile, prompter).await?;
+    Ok(tunnel)
 }
 
 async fn connect_quick(
@@ -636,7 +686,7 @@ async fn connect_quick(
                 verifier,
             };
             let fs = target
-                .connect(candidates, explicit_key, password_fallback, &*prompter)
+                .connect::<SftpFs>(candidates, explicit_key, password_fallback, &*prompter)
                 .await?;
             let key = server_key(Protocol::Sftp, &user, &target.host, port);
             (Arc::new(fs), format!("{user}@{host}"), key)

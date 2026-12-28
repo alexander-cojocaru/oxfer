@@ -3,6 +3,14 @@
 All notable changes to oxfer. The newest release comes first. This file is
 shown in the desktop app (version number in the status bar).
 
+## Unreleased
+
+- SSH tunnels in the desktop app: right-click an SFTP profile, "SSH tunnel…",
+  to reach a database or web interface behind the server through a local port.
+- "Open screen (VNC)" of an SFTP profile now goes through its SSH connection,
+  so the screen is encrypted. VNC profiles can do the same with "Connect
+  through SSH".
+
 ## 0.8.5 - 2026-12-28
 
 - The preview can show the start or the end of a file. Log files open at the

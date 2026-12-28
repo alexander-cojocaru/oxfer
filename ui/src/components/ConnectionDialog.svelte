@@ -3,6 +3,7 @@
   import { api, errorMessage } from '../lib/api';
   import { isCancelled, newAttempt } from '../lib/attempt';
   import { t } from '../lib/i18n';
+  import { app } from '../lib/state.svelte';
   import type { AuthDto, ConnectRequest, Credential, Profile, QuickAuth, RemoteProtocol, SessionInfo } from '../lib/types';
 
   type AuthChoice = QuickAuth | 'interactive';
@@ -66,6 +67,9 @@
   // '' = enter user and authentication below
   let credential = $state(initial?.credential ?? '');
   const usesCredential = $derived(credential !== '');
+  // VNC only; '' = connect directly
+  let sshVia = $state(initial?.sshVia ?? '');
+  const sshProfiles = $derived(app.profiles.filter((p) => p.protocol === 'sftp').map((p) => p.name));
   let insecureTls = $state(false);
   let saveAsProfile = $state(false);
   let busy = $state(false);
@@ -141,6 +145,7 @@
       remoteDir: isVnc ? null : remoteDir.trim() || null,
       group: group.trim() || null,
       credential: usesCredential ? credential : null,
+      ...(isVnc ? { sshVia: sshVia || null } : {}),
     };
   }
 
@@ -315,6 +320,24 @@
     {/if}
     {#if isVnc}
       <p class="hint wide">{t('vncUserHint')}</p>
+      {#if saving && (sshProfiles.length || sshVia)}
+        <div class="field wide">
+          <label class="field">
+            <span>{t('sshVia')}</span>
+            <select bind:value={sshVia} aria-describedby="ssh-via-hint">
+              <option value="">{t('sshViaNone')}</option>
+              {#each sshProfiles as p (p)}
+                <option value={p}>{p}</option>
+              {/each}
+              <!-- a deleted or renamed profile stays visible -->
+              {#if sshVia && !sshProfiles.includes(sshVia)}
+                <option value={sshVia}>{sshVia}</option>
+              {/if}
+            </select>
+          </label>
+          <small id="ssh-via-hint" class="hint">{t('sshViaHint')}</small>
+        </div>
+      {/if}
     {:else}
       <label class="field wide">
         <span>{t('remoteDir')}</span>

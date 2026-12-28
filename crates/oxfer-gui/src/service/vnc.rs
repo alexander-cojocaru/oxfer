@@ -6,10 +6,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use oxfer_config::{AuthMethod, Protocol};
-use oxfer_vnc::{ConnectOptions, Event};
+use oxfer_sftp::SshTunnel;
+use oxfer_vnc::{ConnectOptions, Connection, Event};
 use serde::Serialize;
 
-use super::connect::{ConnectRequest, QuickAuth, QuickConnect};
+use super::connect::{self, ConnectEnv, ConnectRequest, QuickAuth, QuickConnect};
 use super::dto::ProtocolDto;
 use super::error::{ServiceError, ServiceResult};
 use super::profiles::ProfileStore;
@@ -44,7 +45,13 @@ pub struct VncInfo {
 #[derive(Default)]
 pub(crate) struct VncHub {
     next: AtomicU64,
-    open: Arc<Mutex<HashMap<u64, oxfer_vnc::Handle>>>,
+    open: Arc<Mutex<HashMap<u64, Screen>>>,
+}
+
+struct Screen {
+    handle: oxfer_vnc::Handle,
+    /// The SSH connection the screen runs through, closed with it.
+    _tunnel: Option<SshTunnel>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -59,6 +66,17 @@ struct Target {
     user: Option<String>,
     /// `None`: ask when the server wants one.
     password: Option<String>,
+    /// Go through SSH instead of connecting to `host` directly.
+    via: Option<Via>,
+}
+
+struct Via {
+    /// The SFTP profile whose server forwards the connection.
+    profile: String,
+    /// The screen's host as seen from that server.
+    host: String,
+    /// Offer to connect directly (unencrypted) if the server cannot forward.
+    may_skip: bool,
 }
 
 fn non_empty(s: Option<&str>) -> Option<String> {
@@ -87,6 +105,11 @@ fn resolve(profiles: &ProfileStore, req: ConnectRequest) -> ServiceResult<Target
                 port: p.effective_port(),
                 user: non_empty(p.user.as_deref()),
                 password,
+                via: non_empty(p.proxy_jump.as_deref()).map(|profile| Via {
+                    profile,
+                    host: p.host.clone(),
+                    may_skip: false,
+                }),
             })
         }
         ConnectRequest::Screen { name } => resolve_screen(profiles, &name),
@@ -121,6 +144,14 @@ fn resolve_screen(profiles: &ProfileStore, name: &str) -> ServiceResult<Target> 
         },
     )?;
     target.label = name.to_string();
+    // An SSH server can forward to its own screen, which encrypts it.
+    if p.protocol == Protocol::Sftp {
+        target.via = Some(Via {
+            profile: name.to_string(),
+            host: "127.0.0.1".into(),
+            may_skip: true,
+        });
+    }
     if let Some(pw) = profiles.vnc_password(name)? {
         target.password = Some(pw);
     }
@@ -161,6 +192,7 @@ fn resolve_quick(profiles: &ProfileStore, q: QuickConnect) -> ServiceResult<Targ
         host,
         user,
         password,
+        via: None,
     })
 }
 
@@ -175,22 +207,76 @@ fn map_error(e: oxfer_vnc::Error) -> ServiceError {
     ServiceError::new(code, e.to_string())
 }
 
+/// Connect to the screen, through `tunnel` if there is one.
+async fn dial(
+    target: &Target,
+    tunnel: Option<&SshTunnel>,
+    options: ConnectOptions,
+) -> Result<Connection, oxfer_vnc::Error> {
+    let Some((tunnel, via)) = tunnel.zip(target.via.as_ref()) else {
+        return oxfer_vnc::connect(options).await;
+    };
+    let stream = tokio::time::timeout(options.timeout, tunnel.open(&via.host, target.port))
+        .await
+        .map_err(|_| oxfer_vnc::Error::Timeout)?
+        .map_err(|e| oxfer_vnc::Error::Io(std::io::Error::other(e.to_string())))?;
+    oxfer_vnc::establish(stream, &options).await
+}
+
+/// The SSH connection for `target`, or `None` to connect directly.
+async fn tunnel_for(
+    env: &ConnectEnv,
+    profiles: &ProfileStore,
+    target: &Target,
+    prompter: &Arc<dyn Prompter>,
+) -> ServiceResult<Option<SshTunnel>> {
+    let Some(via) = &target.via else {
+        return Ok(None);
+    };
+    let tunnel = connect::open_tunnel(env, profiles, &via.profile, prompter.clone()).await?;
+    if !via.may_skip {
+        return Ok(Some(tunnel));
+    }
+    // Find out now whether the server forwards to the screen at all.
+    let probe = tunnel.open(&via.host, target.port).await;
+    let Err(e) = probe else {
+        return Ok(Some(tunnel));
+    };
+    let answer = prompter
+        .ask(Prompt::Confirm {
+            title: "Screen not reachable through SSH".into(),
+            message: format!(
+                "{e}. Connect to {}:{} directly instead? The screen and what you type \
+                 are then not protected by SSH.",
+                target.host, target.port
+            ),
+            danger: true,
+        })
+        .await;
+    match answer {
+        PromptAnswer::Confirm { ok: true } => Ok(None),
+        _ => Err(ServiceError::cancelled()),
+    }
+}
+
 impl VncHub {
     pub(crate) async fn open(
         &self,
+        env: &ConnectEnv,
         profiles: &ProfileStore,
         req: ConnectRequest,
         prompter: Arc<dyn Prompter>,
         sink: Arc<dyn VncSink>,
     ) -> ServiceResult<VncInfo> {
         let target = resolve(profiles, req)?;
+        let tunnel = tunnel_for(env, profiles, &target, &prompter).await?;
         let mut password = target.password.clone();
         let mut asked = 0;
         let conn = loop {
             let mut o = ConnectOptions::new(target.host.clone(), target.port);
             o.username = target.user.clone();
             o.password = password.clone();
-            match oxfer_vnc::connect(o).await {
+            match dial(&target, tunnel.as_ref(), o).await {
                 Ok(c) => break c,
                 Err(e @ (oxfer_vnc::Error::PasswordRequired | oxfer_vnc::Error::AuthFailed(_)))
                     if asked < MAX_PASSWORD_ATTEMPTS =>
@@ -229,7 +315,13 @@ impl VncHub {
             height: conn.height,
             name: conn.name,
         };
-        lock(&self.open).insert(id, conn.handle);
+        lock(&self.open).insert(
+            id,
+            Screen {
+                handle: conn.handle,
+                _tunnel: tunnel,
+            },
+        );
         let open = self.open.clone();
         let mut events = conn.events;
         tokio::spawn(async move {
@@ -240,8 +332,8 @@ impl VncHub {
                     break;
                 }
             }
-            if let Some(handle) = lock(&open).remove(&id) {
-                handle.close();
+            if let Some(screen) = lock(&open).remove(&id) {
+                screen.handle.close();
             }
         });
         Ok(info)
@@ -250,7 +342,7 @@ impl VncHub {
     fn handle(&self, id: u64) -> ServiceResult<oxfer_vnc::Handle> {
         lock(&self.open)
             .get(&id)
-            .cloned()
+            .map(|s| s.handle.clone())
             .ok_or_else(|| ServiceError::new("unknownVnc", format!("no remote screen #{id}")))
     }
 
@@ -270,10 +362,10 @@ impl VncHub {
     }
 
     pub(crate) fn close(&self, id: u64) -> ServiceResult<()> {
-        let handle = lock(&self.open)
+        let screen = lock(&self.open)
             .remove(&id)
             .ok_or_else(|| ServiceError::new("unknownVnc", format!("no remote screen #{id}")))?;
-        handle.close();
+        screen.handle.close();
         Ok(())
     }
 }
@@ -310,6 +402,7 @@ mod tests {
                     remote_dir: None,
                     group: None,
                     credential: credential.map(Into::into),
+                    ssh_via: None,
                 },
                 None,
                 None,
