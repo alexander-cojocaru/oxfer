@@ -5,6 +5,13 @@ shown in the desktop app (version number in the status bar).
 
 ## Unreleased
 
+- Keyboard shortcuts come in two layouts, like the macOS Finder or like the
+  Windows Explorer. The layout follows the system and can be switched under
+  "Shortcuts" in the status bar (F1).
+- Files can be copied and pasted between folders with the keyboard or the
+  right-click menu.
+- Back and forward in the folder history now work from the keyboard.
+- Fixed: F5 in a file list started the same transfer twice.
 - Connecting can be cancelled: next to the profile in the sidebar, in the quick
   connect dialog and while a remote screen is being opened.
 - SFTP connections to a server that does not answer now give up after 30
