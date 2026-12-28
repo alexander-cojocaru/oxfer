@@ -10,7 +10,7 @@ use oxfer_gui::service::{
     ConnectEnv, ConnectRequest, CredentialDto, EntryDto, EventSink, FilePreview, ProfileDto,
     ProfileStore, PromptAnswer, PromptBroker, PromptEvent, Prompter, SecretString, ServiceError,
     SessionInfo, SessionManager, TerminalEvent, TerminalSink, TransferEvent, TransferRequest,
-    VncInfo, VncSink,
+    TunnelInfo, TunnelRequest, VncInfo, VncSink,
 };
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -394,6 +394,30 @@ async fn vnc_close(state: State<'_, AppState>, id: u64) -> CmdResult<()> {
 }
 
 #[tauri::command]
+async fn tunnel_open(
+    state: State<'_, AppState>,
+    attempt: u64,
+    request: TunnelRequest,
+) -> CmdResult<TunnelInfo> {
+    state
+        .svc
+        .tunnel_open(attempt, request, state.prompter())
+        .await
+}
+
+#[tauri::command]
+fn list_tunnels(state: State<'_, AppState>) -> Vec<TunnelInfo> {
+    state.svc.tunnels()
+}
+
+// Async so it runs on the Tokio runtime (closing wakes the connection's tasks).
+#[tauri::command]
+async fn tunnel_close(state: State<'_, AppState>, id: u64) -> CmdResult<()> {
+    state.svc.tunnel_close(id);
+    Ok(())
+}
+
+#[tauri::command]
 fn answer_prompt(state: State<'_, AppState>, id: u64, answer: PromptAnswer) -> CmdResult<()> {
     state.broker.answer(id, answer)
 }
@@ -484,6 +508,9 @@ fn main() {
             vnc_pointer,
             vnc_clipboard,
             vnc_close,
+            tunnel_open,
+            list_tunnels,
+            tunnel_close,
             answer_prompt,
             check_for_update,
             install_update,

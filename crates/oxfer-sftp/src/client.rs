@@ -223,19 +223,19 @@ fn sftp_config() -> russh_sftp::client::Config {
     }
 }
 
-type Keepalive = Vec<Box<dyn std::any::Any + Send + Sync>>;
+pub(crate) type Keepalive = Vec<Box<dyn std::any::Any + Send + Sync>>;
 
 /// What has to stay around while a connection is being opened.
 #[derive(Default)]
-struct Opening {
+pub(crate) struct Opening {
     /// Handles of the intermediate hops; they must outlive the session.
-    keep: Keepalive,
+    pub(crate) keep: Keepalive,
     /// Closes the TCP connection if connecting fails or is abandoned.
-    socket: Option<ShutdownOnDrop>,
+    pub(crate) socket: Option<ShutdownOnDrop>,
 }
 
 /// Open an authenticated SSH session, tunnelling through `opts.jump` if set.
-fn establish<'a>(
+pub(crate) fn establish<'a>(
     opts: &'a ConnectOptions,
     opening: &'a mut Opening,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Handle<Handler>>> + Send + 'a>> {

@@ -21,6 +21,7 @@ use super::transfers::{
     conflict_resolver, core_options, forward_events, EventSink, OverwriteDto, SkippedDto,
     TransferEvent, TransferOptionsDto, TransferRequest, TransferState,
 };
+use super::tunnel::{TunnelHub, TunnelInfo, TunnelRequest};
 use super::vnc::{VncHub, VncInfo, VncSink};
 
 /// Id of the built-in local file system session.
@@ -88,6 +89,7 @@ pub struct SessionManager {
     terminals: Mutex<HashMap<u64, Terminal>>,
     next_terminal: AtomicU64,
     vnc: VncHub,
+    tunnels: TunnelHub,
 }
 
 fn local_home() -> String {
@@ -156,6 +158,7 @@ impl SessionManager {
             terminals: Mutex::new(HashMap::new()),
             next_terminal: AtomicU64::new(1),
             vnc: VncHub::default(),
+            tunnels: TunnelHub::default(),
         })
     }
 
@@ -524,7 +527,7 @@ impl SessionManager {
     ) -> ServiceResult<VncInfo> {
         self.attempts
             .run(attempt, prompter, |p| {
-                self.vnc.open(&self.profiles, request, p, sink)
+                self.vnc.open(&self.env, &self.profiles, request, p, sink)
             })
             .await
     }
@@ -543,6 +546,29 @@ impl SessionManager {
 
     pub fn vnc_close(&self, id: u64) -> ServiceResult<()> {
         self.vnc.close(id)
+    }
+
+    /// Forward a local port through the SSH server of a profile. Can be
+    /// stopped with [`cancel_connect`](Self::cancel_connect) while connecting.
+    pub async fn tunnel_open(
+        &self,
+        attempt: u64,
+        request: TunnelRequest,
+        prompter: Arc<dyn Prompter>,
+    ) -> ServiceResult<TunnelInfo> {
+        self.attempts
+            .run(attempt, prompter, |p| {
+                self.tunnels.open(&self.env, &self.profiles, request, p)
+            })
+            .await
+    }
+
+    pub fn tunnels(&self) -> Vec<TunnelInfo> {
+        self.tunnels.list()
+    }
+
+    pub fn tunnel_close(&self, id: u64) {
+        self.tunnels.close(id)
     }
 
     pub async fn list_dir(&self, session: &str, path: &str) -> ServiceResult<Vec<EntryDto>> {
