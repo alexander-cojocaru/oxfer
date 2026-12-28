@@ -166,10 +166,16 @@ impl SessionManager {
             .map_err(|e| ServiceError::new("io", format!("cannot open an editor: {e}")))
     }
 
-    /// The first [`PREVIEW_LIMIT`](editor::PREVIEW_LIMIT) bytes of a file as text.
-    pub async fn read_preview(&self, session: &str, path: &str) -> ServiceResult<FilePreview> {
+    /// The first or last [`PREVIEW_LIMIT`](editor::PREVIEW_LIMIT) bytes of a
+    /// file as text.
+    pub async fn read_preview(
+        &self,
+        session: &str,
+        path: &str,
+        from_end: bool,
+    ) -> ServiceResult<FilePreview> {
         let fs = self.fs(session)?;
-        editor::read_preview(&*fs, &check_path(path)?).await
+        editor::read_preview(&*fs, &check_path(path)?, from_end).await
     }
 
     /// Open a file in the text editor. Remote files are edited as a local

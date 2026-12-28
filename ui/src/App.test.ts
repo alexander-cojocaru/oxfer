@@ -117,7 +117,7 @@ describe('App (smoke)', () => {
     await waitFor(() => expect(screen.getAllByText('notes.txt')).toHaveLength(2));
     await fireEvent.dblClick(screen.getAllByText('notes.txt')[0]);
     const dialog = await screen.findByRole('dialog', { name: 'notes.txt' });
-    expect(api.readPreview).toHaveBeenCalledWith('local', '/home/u/notes.txt');
+    expect(api.readPreview).toHaveBeenCalledWith('local', '/home/u/notes.txt', false);
     expect(await screen.findByLabelText('Contents of notes.txt')).toHaveTextContent('hello world line 2');
     expect(dialog).toHaveTextContent('2 lines');
     await fireEvent.click(screen.getByRole('button', { name: 'Open in editor' }));

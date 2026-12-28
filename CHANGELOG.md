@@ -5,6 +5,8 @@ shown in the desktop app (version number in the status bar).
 
 ## Unreleased
 
+- The preview can show the start or the end of a file. Log files open at the
+  end, so the newest lines are visible; long files show their last megabyte.
 - Connecting can be cancelled: next to the profile in the sidebar, in the quick
   connect dialog and while a remote screen is being opened.
 - SFTP connections to a server that does not answer now give up after 30

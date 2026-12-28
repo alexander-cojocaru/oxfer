@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Modal from './Modal.svelte';
   import { api, errorMessage } from '../lib/api';
   import { formatBytes } from '../lib/format';
   import { t } from '../lib/i18n';
+  import { isLog } from '../lib/preview';
   import { app } from '../lib/state.svelte';
   import type { Entry, FilePreview, SessionId } from '../lib/types';
 
@@ -22,13 +24,16 @@
   let preview = $state<FilePreview | null>(null);
   let error = $state<string | null>(null);
   let wrap = $state(true);
+  // Logs are read from the newest line, everything else from the top.
+  let fromEnd = $state(untrack(() => isLog(entry.name)));
+  let content = $state<HTMLPreElement>();
 
   $effect(() => {
     let stale = false;
     preview = null;
     error = null;
     api
-      .readPreview(session, entry.path)
+      .readPreview(session, entry.path, fromEnd)
       .then((p) => {
         if (!stale) preview = p;
       })
@@ -38,6 +43,10 @@
     return () => {
       stale = true;
     };
+  });
+
+  $effect(() => {
+    if (content && fromEnd) content.scrollTop = content.scrollHeight;
   });
 
   async function copy() {
@@ -58,6 +67,10 @@
   <div class="meta">
     <span class="mono path" title={entry.path}>{entry.path}</span>
     <span>{formatBytes(entry.size)}</span>
+    <span class="position" role="group" aria-label={t('previewPosition')}>
+      <button type="button" class="btn" aria-pressed={!fromEnd} onclick={() => (fromEnd = false)}>{t('previewStart')}</button>
+      <button type="button" class="btn" aria-pressed={fromEnd} onclick={() => (fromEnd = true)}>{t('previewEnd')}</button>
+    </span>
     {#if preview?.content != null}
       <span>{t('lines', { count: lineCount })}</span>
       <label class="check">
@@ -74,10 +87,10 @@
     <p class="muted">{t('previewBinary')}</p>
   {:else}
     {#if preview.truncated}
-      <p class="note" role="note">{t('previewTruncated', { size: formatBytes(preview.content?.length ?? 0) })}</p>
+      <p class="note" role="note">{t(fromEnd ? 'previewTruncatedEnd' : 'previewTruncated', { size: formatBytes(preview.content?.length ?? 0) })}</p>
     {/if}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <pre class="content mono" class:wrap tabindex="0" aria-label={t('previewOf', { name: entry.name })}>{preview.content}</pre>
+    <pre bind:this={content} class="content mono" class:wrap tabindex="0" aria-label={t('previewOf', { name: entry.name })}>{preview.content}</pre>
   {/if}
   {#snippet footer()}
     {#if preview?.content != null}
@@ -104,6 +117,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .position {
+    display: flex;
+    gap: 2px;
   }
   .check {
     display: flex;

@@ -880,7 +880,7 @@ async fn preview_reads_text_and_flags_binary() {
 
     let p = f
         .svc
-        .read_preview(&f.remote, &f.p("src/notes.txt"))
+        .read_preview(&f.remote, &f.p("src/notes.txt"), false)
         .await
         .unwrap();
     assert_eq!(p.content.as_deref(), Some("hello\nworld\n"));
@@ -889,22 +889,42 @@ async fn preview_reads_text_and_flags_binary() {
 
     let p = f
         .svc
-        .read_preview(&f.remote, &f.p("src/blob.bin"))
+        .read_preview(&f.remote, &f.p("src/blob.bin"), false)
         .await
         .unwrap();
     assert!(p.binary && p.content.is_none());
 
     let p = f
         .svc
-        .read_preview(&f.remote, &f.p("src/big.txt"))
+        .read_preview(&f.remote, &f.p("src/big.txt"), false)
         .await
         .unwrap();
     assert!(p.truncated);
     assert_eq!(p.content.unwrap().len(), oxfer_gui::service::PREVIEW_LIMIT);
 
+    let lines: String = (0..200_000).map(|i| format!("line {i}\n")).collect();
+    f.write("src/app.log", &lines);
+    let p = f
+        .svc
+        .read_preview(&f.remote, &f.p("src/app.log"), true)
+        .await
+        .unwrap();
+    let tail = p.content.unwrap();
+    assert!(p.truncated && tail.len() <= oxfer_gui::service::PREVIEW_LIMIT);
+    assert!(tail.starts_with("line ") && tail.ends_with("line 199999\n"));
+    assert!(lines.ends_with(&tail));
+
+    let p = f
+        .svc
+        .read_preview(&f.remote, &f.p("src/notes.txt"), true)
+        .await
+        .unwrap();
+    assert_eq!(p.content.as_deref(), Some("hello\nworld\n"));
+    assert!(!p.truncated);
+
     let e = f
         .svc
-        .read_preview(&f.remote, &f.p("src"))
+        .read_preview(&f.remote, &f.p("src"), false)
         .await
         .unwrap_err();
     assert_eq!(e.code, "invalid");
