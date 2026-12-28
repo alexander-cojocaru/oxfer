@@ -18,7 +18,7 @@ describe('UpdateDialog', () => {
   });
 
   it('installs an available update and offers a restart', async () => {
-    vi.mocked(api.checkForUpdate).mockResolvedValue({ version: '9.9.9', notes: '- Faster\n- Fixes' });
+    vi.mocked(api.checkForUpdate).mockResolvedValue({ version: '9.9.9', notes: '- Faster\n- Fixes wrapped\n  over two lines' });
     vi.mocked(api.installUpdate).mockImplementation(async (cb) => {
       cb({ kind: 'downloading', received: 5, total: 10 });
       cb({ kind: 'installing' });
@@ -26,6 +26,7 @@ describe('UpdateDialog', () => {
     render(UpdateDialog, { onclose: () => {} });
     expect(await screen.findByText(/9\.9\.9 is available/)).toBeInTheDocument();
     expect(screen.getByText('Faster')).toBeInTheDocument();
+    expect(screen.getByText('Fixes wrapped over two lines')).toBeInTheDocument();
     await fireEvent.click(screen.getByRole('button', { name: 'Download and install' }));
     await fireEvent.click(await screen.findByRole('button', { name: 'Restart now' }));
     expect(api.restartApp).toHaveBeenCalled();

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import Modal from './Modal.svelte';
   import { api, errorMessage } from '../lib/api';
+  import { parseChangelog } from '../lib/changelog';
   import { t } from '../lib/i18n';
   import type { UpdateInfo } from '../lib/types';
 
@@ -49,10 +50,8 @@
   );
   const notes = $derived(
     phase.kind === 'available'
-      ? (phase.update.notes ?? '')
-          .split(/\r?\n/)
-          .map((l) => l.replace(/^[-*]\s+/, '').trim())
-          .filter(Boolean)
+      ? // The notes are one CHANGELOG section without its heading.
+        parseChangelog(`## ${phase.update.version}\n${phase.update.notes ?? ''}`)[0].items
       : [],
   );
 
