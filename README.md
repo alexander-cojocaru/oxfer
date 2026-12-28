@@ -27,6 +27,10 @@ The name is *oxide* (Rust) + *transfer*.
     directories) see them. An interrupted transfer removes the incomplete file
     and starts over.
   - Server-supplied file names are validated before anything is written.
+- **Import from FileZilla and WinSCP**: take over saved servers with their
+  folders and, unless a master password protects them, their passwords. In the
+  desktop app under "Import profiles", or `oxfer profile import <file>`
+  (`--find` lists the server lists on this computer).
 - **Profiles (bookmarks)** in groups, searchable by name, host, user, group or
   directory, and **shared credentials**: save a login once (password in the OS
   keychain, key file, agent or ask-every-time) and reuse it across profiles.

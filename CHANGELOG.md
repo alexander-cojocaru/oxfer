@@ -12,6 +12,8 @@ shown in the desktop app (version number in the status bar).
 - "Open screen (VNC)" of an SFTP profile now goes through its SSH connection,
   so the screen is encrypted. VNC profiles can do the same with "Connect
   through SSH".
+- Saved servers can be imported from FileZilla and WinSCP, with their folders
+  and saved passwords ("Import profiles").
 
 ## 0.8.5 - 2026-12-28
 

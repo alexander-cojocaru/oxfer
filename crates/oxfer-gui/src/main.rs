@@ -256,11 +256,18 @@ fn import_profiles(
     state: State<'_, AppState>,
     path: String,
     overwrite: bool,
+    passwords: bool,
 ) -> CmdResult<oxfer_gui::service::ImportDto> {
     state
         .svc
         .profiles()
-        .import_from(&expand_home(&path), overwrite)
+        .import_from(&expand_home(&path), overwrite, passwords)
+}
+
+/// Server lists of FileZilla and WinSCP found on this computer.
+#[tauri::command]
+fn import_sources() -> Vec<oxfer_gui::service::ImportSourceDto> {
+    oxfer_gui::service::import_sources()
 }
 
 /// Sets (or, with an empty password, removes) the VNC password of a file profile.
@@ -506,6 +513,7 @@ fn main() {
             has_vnc_password,
             export_profiles,
             import_profiles,
+            import_sources,
             read_preview,
             open_in_editor,
             list_credentials,

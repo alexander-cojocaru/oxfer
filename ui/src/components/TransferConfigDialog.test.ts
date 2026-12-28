@@ -2,9 +2,9 @@ import { render, screen } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocked = vi.hoisted(() => ({ exportProfiles: vi.fn(), importProfiles: vi.fn(), loadProfiles: vi.fn(), toast: vi.fn() }));
+const mocked = vi.hoisted(() => ({ exportProfiles: vi.fn(), importProfiles: vi.fn(), importSources: vi.fn(), loadProfiles: vi.fn(), toast: vi.fn() }));
 vi.mock('../lib/api', () => ({
-  api: { exportProfiles: mocked.exportProfiles, importProfiles: mocked.importProfiles },
+  api: { exportProfiles: mocked.exportProfiles, importProfiles: mocked.importProfiles, importSources: mocked.importSources },
   errorMessage: (e: unknown) => String(e),
 }));
 vi.mock('../lib/state.svelte', () => ({ app: { loadProfiles: mocked.loadProfiles, toast: mocked.toast } }));
@@ -12,7 +12,26 @@ vi.mock('../lib/state.svelte', () => ({ app: { loadProfiles: mocked.loadProfiles
 import TransferConfigDialog from './TransferConfigDialog.svelte';
 
 describe('TransferConfigDialog', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocked.importSources.mockResolvedValue([]);
+  });
+
+  const result = { added: 1, replaced: 0, skipped: 2, app: null, passwords: 0, unsupported: [], locked: [] };
+
+  it('imports a list found on this computer and says what was left out', async () => {
+    const user = userEvent.setup();
+    mocked.importSources.mockResolvedValue([{ app: 'FileZilla', path: '/home/u/sitemanager.xml' }]);
+    mocked.importProfiles.mockResolvedValue({ ...result, app: 'FileZilla', passwords: 1, unsupported: ['Bucket'], locked: ['web'] });
+    render(TransferConfigDialog, { props: { mode: 'import', onclose: vi.fn() } });
+    await user.click(await screen.findByRole('button', { name: 'FileZilla' }));
+    await user.click(screen.getByLabelText(/saved passwords/));
+    await user.click(screen.getByRole('button', { name: 'Import' }));
+    expect(mocked.importProfiles).toHaveBeenCalledWith('/home/u/sitemanager.xml', false, false);
+    expect(mocked.toast).toHaveBeenCalledWith('success', expect.stringContaining('Passwords stored in the keychain: 1.'));
+    expect(mocked.toast).toHaveBeenCalledWith('info', expect.stringContaining('Bucket'));
+    expect(mocked.toast).toHaveBeenCalledWith('info', expect.stringContaining('web'));
+  });
 
   it('exports to the typed path', async () => {
     const user = userEvent.setup();
@@ -29,12 +48,12 @@ describe('TransferConfigDialog', () => {
 
   it('imports with the overwrite choice and reloads profiles', async () => {
     const user = userEvent.setup();
-    mocked.importProfiles.mockResolvedValue({ added: 1, replaced: 0, skipped: 2 });
+    mocked.importProfiles.mockResolvedValue(result);
     render(TransferConfigDialog, { props: { mode: 'import', onclose: vi.fn() } });
     await user.type(screen.getByLabelText('File path'), '/tmp/p.toml');
     await user.click(screen.getByLabelText(/Replace existing/));
     await user.click(screen.getByRole('button', { name: 'Import' }));
-    expect(mocked.importProfiles).toHaveBeenCalledWith('/tmp/p.toml', true);
+    expect(mocked.importProfiles).toHaveBeenCalledWith('/tmp/p.toml', true, true);
     expect(mocked.loadProfiles).toHaveBeenCalled();
   });
 

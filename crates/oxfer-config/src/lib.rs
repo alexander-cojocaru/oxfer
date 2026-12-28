@@ -1,5 +1,5 @@
-//! Profiles, shared credentials, `~/.ssh/config` resolution and secret storage
-//! for oxfer.
+//! Profiles, shared credentials, `~/.ssh/config` resolution, secret storage
+//! and import from other programs for oxfer.
 //!
 //! `ProxyJump` (profile field or `~/.ssh/config`) becomes a chain of
 //! [`oxfer_sftp::ConnectOptions::jump`] hops; jump hosts name hosts as
@@ -7,6 +7,7 @@
 
 mod config;
 mod credential;
+pub mod import;
 mod jump;
 mod profile;
 pub mod secrets;

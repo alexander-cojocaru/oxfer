@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use anyhow::{bail, Result};
 use clap::{Subcommand, ValueEnum};
 use oxfer_config::{
-    AuthMethod, Config, Credential, KeyringStore, Profile, Protocol, Secret, SecretStore,
+    import, AuthMethod, Config, Credential, KeyringStore, Profile, Protocol, Secret, SecretStore,
 };
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -70,12 +70,20 @@ pub enum Action {
     Rm { name: String },
     /// Write all profiles and credentials to a file (passwords are never included)
     Export { file: PathBuf },
-    /// Merge profiles and credentials from an exported file
+    /// Merge profiles from an exported file, FileZilla (sitemanager.xml) or WinSCP (WinSCP.ini)
     Import {
-        file: PathBuf,
+        /// File to read; leave out with --find
+        #[arg(required_unless_present = "find")]
+        file: Option<PathBuf>,
         /// Replace existing profiles/credentials of the same name
         #[arg(long)]
         overwrite: bool,
+        /// Do not store the passwords saved by FileZilla or WinSCP
+        #[arg(long)]
+        no_passwords: bool,
+        /// Only list the FileZilla and WinSCP server lists on this computer
+        #[arg(long, conflicts_with = "file")]
+        find: bool,
     },
 }
 
@@ -179,9 +187,43 @@ pub fn run(action: &Action) -> Result<()> {
                 file.display()
             );
         }
-        Action::Import { file, overwrite } => {
-            if !file.exists() {
+        Action::Import {
+            file,
+            overwrite,
+            no_passwords,
+            find: _,
+        } => {
+            let Some(file) = file else {
+                for source in import::detect_sources() {
+                    println!("{}: {}", source.app.name(), source.path);
+                }
+                return Ok(());
+            };
+            if !file.exists() && file.as_os_str() != import::WINSCP_REGISTRY {
                 bail!("{} does not exist", file.display());
+            }
+            if let Some(foreign) = import::read(file)? {
+                let report =
+                    config.import_foreign(foreign, &KeyringStore, !no_passwords, *overwrite)?;
+                config.save()?;
+                println!(
+                    "imported from {}: {} added, {} replaced, {} skipped (already exist; use --overwrite), {} passwords stored",
+                    report.app.name(),
+                    report.added.len(),
+                    report.replaced.len(),
+                    report.skipped.len(),
+                    report.passwords
+                );
+                if !report.unsupported.is_empty() {
+                    println!("unsupported protocol: {}", report.unsupported.join(", "));
+                }
+                if !report.locked.is_empty() {
+                    println!(
+                        "password protected by a master password: {}",
+                        report.locked.join(", ")
+                    );
+                }
+                return Ok(());
             }
             let incoming = Config::load_from(file)?;
             let report = config.merge(&incoming, *overwrite)?;

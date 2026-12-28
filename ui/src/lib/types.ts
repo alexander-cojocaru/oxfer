@@ -215,3 +215,19 @@ export interface UpdateInfo {
 export type UpdateProgress =
   | { kind: 'downloading'; received: number; total: number | null }
   | { kind: 'installing' };
+
+export interface ImportResult {
+  added: number;
+  replaced: number;
+  skipped: number;
+  /** `FileZilla` or `WinSCP`; `null` for an oxfer export. */
+  app: string | null;
+  passwords: number;
+  unsupported: string[];
+  locked: string[];
+}
+
+export interface ImportSource {
+  app: string;
+  path: string;
+}
