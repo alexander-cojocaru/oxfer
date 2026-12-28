@@ -4,7 +4,9 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use oxfer_config::{import, AuthMethod, Config, Credential, Profile, Secret, SecretStore};
+use oxfer_config::{
+    import, AuthMethod, Config, Credential, Profile, Protocol, Secret, SecretStore,
+};
 use serde::{Deserialize, Serialize};
 
 use super::dto::ProtocolDto;
@@ -78,6 +80,9 @@ pub struct ProfileDto {
     /// Shared credential; when set, `user` and `auth` come from it.
     #[serde(default)]
     pub credential: Option<String>,
+    /// VNC only: the SFTP profile whose server forwards the connection.
+    #[serde(default)]
+    pub ssh_via: Option<String>,
 }
 
 /// A saved credential that several profiles (and quick connects) can use.
@@ -141,6 +146,9 @@ impl From<&Profile> for ProfileDto {
             remote_dir: p.remote_dir.clone(),
             group: p.group.clone(),
             credential: p.credential.clone(),
+            ssh_via: (p.protocol == Protocol::Vnc)
+                .then(|| p.proxy_jump.clone())
+                .flatten(),
         }
     }
 }
@@ -167,6 +175,9 @@ impl ProfileDto {
         p.remote_dir = non_empty(self.remote_dir);
         p.group = non_empty(self.group);
         p.credential = credential;
+        if protocol == Protocol::Vnc {
+            p.proxy_jump = non_empty(self.ssh_via);
+        }
         p.validate()?;
         Ok(p)
     }
@@ -371,7 +382,7 @@ impl ProfileStore {
         copy_from: Option<&str>,
     ) -> ServiceResult<ProfileDto> {
         let _g = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let new = profile.into_profile()?;
+        let mut new = profile.into_profile()?;
         let mut cfg = self.load()?;
         if let Some(c) = &new.credential {
             if cfg.credential(c).is_none() {
@@ -379,11 +390,29 @@ impl ProfileStore {
             }
         }
         if let Some(old) = original {
-            cfg.remove(old)?;
+            let removed = cfg.remove(old)?;
+            // Only the VNC dialog edits the jump setting; keep it otherwise.
+            if new.protocol != Protocol::Vnc {
+                new.proxy_jump = removed.proxy_jump;
+            }
         }
         cfg.add(new.clone())?;
 
         let renamed_from = original.filter(|o| *o != new.name);
+        // Screens reached through this profile follow a rename.
+        if let Some(old) = renamed_from {
+            let followers: Vec<Profile> = cfg
+                .list()
+                .iter()
+                .filter(|p| p.protocol == Protocol::Vnc && p.proxy_jump.as_deref() == Some(old))
+                .cloned()
+                .collect();
+            for mut p in followers {
+                cfg.remove(&p.name)?;
+                p.proxy_jump = Some(new.name.clone());
+                cfg.add(p)?;
+            }
+        }
         let password = password.filter(|p| !p.0.is_empty());
         if new.credential.is_none() && new.auth == AuthMethod::Password {
             if let Some(pw) = &password {
@@ -443,6 +472,7 @@ mod tests {
             remote_dir: Some(" ".into()),
             group: Some(" Work ".into()),
             credential: None,
+            ssh_via: None,
         }
     }
 

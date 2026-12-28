@@ -46,8 +46,12 @@ The name is *oxide* (Rust) + *transfer*.
   account name and password that Screen Sharing asks for), Raw, CopyRect,
   Hextile and ZRLE encodings, keyboard, mouse and wheel, clipboard in both
   directions and fit-to-window scaling. VNC itself is unencrypted apart from
-  the login: use it on a trusted network or through a tunnel. Not yet
-  supported: SSH tunnelling, VeNCrypt/TLS and the extended clipboard.
+  the login, so "Open screen (VNC)" of an SFTP profile goes through its SSH
+  connection, and a VNC profile can be told to connect through SSH. Not yet
+  supported: VeNCrypt/TLS and the extended clipboard.
+- **SSH tunnels** (desktop app): forward a local port through the server of an
+  SFTP profile, for as long as the app runs. Only programs on this computer can
+  connect to it.
 
 ## Install
 

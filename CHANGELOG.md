@@ -5,6 +5,11 @@ shown in the desktop app (version number in the status bar).
 
 ## Unreleased
 
+- SSH tunnels in the desktop app: right-click an SFTP profile, "SSH tunnel…",
+  to reach a database or web interface behind the server through a local port.
+- "Open screen (VNC)" of an SFTP profile now goes through its SSH connection,
+  so the screen is encrypted. VNC profiles can do the same with "Connect
+  through SSH".
 - Saved servers can be imported from FileZilla and WinSCP, with their folders
   and saved passwords ("Import profiles").
 
