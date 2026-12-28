@@ -17,7 +17,7 @@
   import ConfirmDialog from './ConfirmDialog.svelte';
   import ContextMenu, { type MenuEntry } from './ContextMenu.svelte';
   import PreviewDialog from './PreviewDialog.svelte';
-  import FileList from './FileList.svelte';
+  import FileList, { type KeyAction } from './FileList.svelte';
   import Icon from './Icon.svelte';
   import InputDialog from './InputDialog.svelte';
   import PropertiesDialog from './PropertiesDialog.svelte';
@@ -26,6 +26,7 @@
   import { baseName, filterEntries, joinPath, nextSort, parentPath, sortEntries, type SortKey, type SortSpec } from '../lib/files';
   import { emptySelection, prune, selectedInOrder, type Selection } from '../lib/selection';
   import { t } from '../lib/i18n';
+  import { shortcuts } from '../lib/shortcuts.svelte';
   import type { Entry, SessionInfo } from '../lib/types';
 
   let {
@@ -301,25 +302,27 @@
     const has = entry !== null || selection.selected.size > 0;
     const items: MenuEntry[] = [];
     if (entry && (entry.kind === 'dir' || entry.kind === 'symlink')) {
-      items.push({ label: t('open'), action: () => open(entry), shortcut: 'Enter' });
+      items.push({ label: t('open'), action: () => open(entry), shortcut: shortcuts.hint('open') });
     }
     if (entry?.kind === 'file') {
       items.push(
-        { label: t('preview'), action: () => (dialog = { kind: 'preview', entry }), shortcut: 'F3' },
-        { label: t('openInEditor'), action: () => editInEditor(entry), shortcut: 'F4' },
+        { label: t('preview'), action: () => (dialog = { kind: 'preview', entry }), shortcut: shortcuts.hint('preview') },
+        { label: t('openInEditor'), action: () => editInEditor(entry), shortcut: shortcuts.hint('edit') },
         'separator',
       );
     }
     items.push(
-      { label: t('copyToOther'), action: oncopy, disabled: !has, shortcut: 'F5' },
+      { label: t('clipCopy'), action: copyToClipboard, disabled: !has, shortcut: shortcuts.hint('clipCopy') },
+      { label: t('clipPaste'), action: paste, disabled: !app.clipboard, shortcut: shortcuts.hint('clipPaste') },
+      { label: t('copyToOther'), action: oncopy, disabled: !has, shortcut: shortcuts.hint('copy') },
       'separator',
-      { label: t('rename'), action: renameSelected, disabled: !entry, shortcut: 'F2' },
-      { label: t('delete'), action: deleteSelected, disabled: !has, danger: true, shortcut: 'Del' },
+      { label: t('rename'), action: renameSelected, disabled: !entry, shortcut: shortcuts.hint('rename') },
+      { label: t('delete'), action: deleteSelected, disabled: !has, danger: true, shortcut: shortcuts.hint('delete') },
       'separator',
-      { label: t('newFolder'), action: newFolder, shortcut: 'F7' },
-      { label: t('refresh'), action: refresh, shortcut: 'Ctrl+R' },
+      { label: t('newFolder'), action: newFolder, shortcut: shortcuts.hint('newFolder') },
+      { label: t('refresh'), action: refresh, shortcut: shortcuts.hint('refresh') },
       'separator',
-      { label: t('properties'), action: showProperties, disabled: !entry, shortcut: 'Alt+Enter' },
+      { label: t('properties'), action: showProperties, disabled: !entry, shortcut: shortcuts.hint('properties') },
     );
     menu = { x: ev.clientX, y: ev.clientY, items };
   }
@@ -350,8 +353,27 @@
     ontransfer({ fromSession: payload.session, paths: payload.paths, destDir });
   }
 
-  function onkeyaction(action: 'delete' | 'rename' | 'properties' | 'copy' | 'preview' | 'edit') {
-    if (action === 'preview') previewSelected();
+  function copyToClipboard() {
+    const paths = selectedPaths();
+    if (!session || !paths.length) {
+      app.toast('info', t('noSelection'));
+      return;
+    }
+    app.clipboard = { session: session.id, paths };
+    app.toast('info', t('clipCopied', { count: paths.length, key: shortcuts.hint('clipPaste') }));
+  }
+
+  function paste() {
+    const clip = app.clipboard;
+    if (session && clip) ontransfer({ fromSession: clip.session, paths: clip.paths, destDir: path });
+  }
+
+  function onkeyaction(action: KeyAction) {
+    if (action === 'back') goBack();
+    else if (action === 'forward') goForward();
+    else if (action === 'clipCopy') copyToClipboard();
+    else if (action === 'clipPaste') paste();
+    else if (action === 'preview') previewSelected();
     else if (action === 'edit') void editInEditor();
     else if (action === 'delete') deleteSelected();
     else if (action === 'rename') renameSelected();
@@ -389,11 +411,11 @@
         <option value={s.id}>{s.protocol === 'local' ? t('local') : `${s.label} (${s.protocol})`}</option>
       {/each}
     </select>
-    <button type="button" class="btn icon ghost" title="{t('up')} (Backspace)" aria-label={t('up')} onclick={goUp} disabled={!parentPath(path)}>
+    <button type="button" class="btn icon ghost" title={shortcuts.title(t('up'), 'up')} aria-label={t('up')} onclick={goUp} disabled={!parentPath(path)}>
       <Icon name="up" />
     </button>
     <Breadcrumb bind:this={breadcrumb} {path} onnavigate={(p) => navigate(p)} />
-    <button type="button" class="btn icon ghost" title="{t('refresh')} (Ctrl+R)" aria-label={t('refresh')} onclick={refresh}>
+    <button type="button" class="btn icon ghost" title={shortcuts.title(t('refresh'), 'refresh')} aria-label={t('refresh')} onclick={refresh}>
       <Icon name="refresh" />
     </button>
   </div>
@@ -423,12 +445,12 @@
       class="btn icon ghost"
       aria-pressed={showHidden}
       aria-label={t('showHidden')}
-      title="{t('showHidden')} (Ctrl+H)"
+      title={shortcuts.title(t('showHidden'), 'hidden')}
       onclick={toggleHidden}
     >
       <Icon name={showHidden ? 'eye' : 'eyeOff'} />
     </button>
-    <button type="button" class="btn icon ghost" aria-label={t('newFolder')} title="{t('newFolder')} (F7)" onclick={newFolder}>
+    <button type="button" class="btn icon ghost" aria-label={t('newFolder')} title={shortcuts.title(t('newFolder'), 'newFolder')} onclick={newFolder}>
       <Icon name="plus" />
     </button>
   </div>

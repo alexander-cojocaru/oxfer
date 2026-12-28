@@ -1,3 +1,17 @@
+<script lang="ts" module>
+  export type KeyAction =
+    | 'delete'
+    | 'rename'
+    | 'properties'
+    | 'copy'
+    | 'preview'
+    | 'edit'
+    | 'back'
+    | 'forward'
+    | 'clipCopy'
+    | 'clipPaste';
+</script>
+
 <script lang="ts">
   import { untrack } from 'svelte';
   import Icon from './Icon.svelte';
@@ -12,6 +26,7 @@
     type Selection,
   } from '../lib/selection';
   import { t } from '../lib/i18n';
+  import { shortcuts } from '../lib/shortcuts.svelte';
   import type { Entry } from '../lib/types';
 
   const ROW = 28;
@@ -51,7 +66,7 @@
     oncontextmenu?: (ev: MouseEvent, entry: Entry | null) => void;
     ondragstartrow?: (ev: DragEvent, entry: Entry) => void;
     ondropitems?: (ev: DragEvent, target: Entry | null) => void;
-    onkeyaction?: (action: 'delete' | 'rename' | 'properties' | 'copy' | 'preview' | 'edit') => void;
+    onkeyaction?: (action: KeyAction) => void;
   } = $props();
 
   const listId = `fl-${Math.random().toString(36).slice(2, 9)}`;
@@ -124,59 +139,23 @@
 
   function onkeydown(e: KeyboardEvent) {
     const focused = focusIndex >= 0 ? entries[focusIndex] : undefined;
-    switch (e.key) {
-      case 'ArrowDown':
-        move(1, e);
-        break;
-      case 'ArrowUp':
-        move(-1, e);
-        break;
-      case 'PageDown':
-        move(pageRows, e);
-        break;
-      case 'PageUp':
-        move(-pageRows, e);
-        break;
-      case 'Home':
-        move('home', e);
-        break;
-      case 'End':
-        move('end', e);
-        break;
-      case ' ':
-        onselectionchange(toggleFocused(selection));
-        break;
-      case 'Enter':
-        if (e.altKey) onkeyaction?.('properties');
-        else if (focused) onopen(focused);
-        else return;
-        break;
-      case 'Backspace':
-        onup?.();
-        break;
-      case 'Delete':
-        onkeyaction?.('delete');
-        break;
-      case 'F2':
-        onkeyaction?.('rename');
-        break;
-      case 'F5':
-        onkeyaction?.('copy');
-        break;
-      case 'F3':
-        onkeyaction?.('preview');
-        break;
-      case 'F4':
-        onkeyaction?.('edit');
-        break;
-      case 'a':
-      case 'A':
-        if (!isToggle(e)) return;
-        onselectionchange(selectAll(keys, selection));
-        break;
-      default:
-        return;
-    }
+    // F5 works everywhere, the list only has to claim it once.
+    const action = shortcuts.match(e, 'list') ?? (shortcuts.match(e, 'window') === 'copy' ? 'copy' : null);
+    if (action === 'open') {
+      if (!focused) return;
+      onopen(focused);
+    } else if (action === 'up') onup?.();
+    else if (action === 'selectAll') onselectionchange(selectAll(keys, selection));
+    else if (action === 'toggleSelect') onselectionchange(toggleFocused(selection));
+    else if (action) onkeyaction?.(action as KeyAction);
+    else if (e.altKey) return;
+    else if (e.key === 'ArrowDown') move(1, e);
+    else if (e.key === 'ArrowUp') move(-1, e);
+    else if (e.key === 'PageDown') move(pageRows, e);
+    else if (e.key === 'PageUp') move(-pageRows, e);
+    else if (e.key === 'Home') move('home', e);
+    else if (e.key === 'End') move('end', e);
+    else return;
     e.preventDefault();
   }
 

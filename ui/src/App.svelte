@@ -8,6 +8,7 @@
   import FilePane, { type TransferIntent } from './components/FilePane.svelte';
   import Icon from './components/Icon.svelte';
   import PromptDialog from './components/PromptDialog.svelte';
+  import ShortcutsDialog from './components/ShortcutsDialog.svelte';
   import Sidebar from './components/Sidebar.svelte';
   import TerminalDialog from './components/TerminalDialog.svelte';
   import VncViewer from './components/VncViewer.svelte';
@@ -20,6 +21,7 @@
   import { formatSpeed } from './lib/format';
   import { parentPath } from './lib/files';
   import { t } from './lib/i18n';
+  import { shortcuts } from './lib/shortcuts.svelte';
   import { isActive, totalSpeed } from './lib/transfers';
   import { clamp, loadSize, PARALLEL, QUEUE, saveSize, SIDEBAR, SPLIT } from './lib/layout';
   import Splitter from './components/Splitter.svelte';
@@ -48,6 +50,7 @@
   >(null);
   let changelogOpen = $state(false);
   let updateOpen = $state(false);
+  let shortcutsOpen = $state(false);
   let terminal = $state<SessionInfo | null>(null);
   let vnc = $state<{ request: ConnectRequest; label: string } | null>(null);
   let panes = $state<Record<Side, FilePane | undefined>>({ left: undefined, right: undefined });
@@ -243,30 +246,22 @@
   }
 
   function onkeydown(e: KeyboardEvent) {
-    if (modalOpen()) return;
-    const mod = e.ctrlKey || e.metaKey;
+    // a file list that handled the key has already acted on it
+    if (e.defaultPrevented || modalOpen()) return;
     const pane = panes[activeSide];
-    const key = e.key.toLowerCase();
-    if (e.key === 'F5') {
-      copyFrom(activeSide);
-    } else if (e.key === 'F7') {
-      pane?.newFolder();
-    } else if (mod && key === 'r') {
-      pane?.refresh();
-    } else if (mod && key === 'l') {
-      pane?.editPath();
-    } else if (mod && key === 'f') {
-      pane?.focusFilter();
-    } else if (mod && key === 'h') {
-      pane?.toggleHidden();
-    } else if (mod && key === 'n') {
-      dialog = { mode: 'quick' };
-    } else if (mod && key === 'b') {
-      sidebarOpen = !sidebarOpen;
-    } else if (mod && key === 'j') {
-      queueOpen = !queueOpen;
-    } else if (mod && (key === '1' || key === '2')) {
-      activeSide = key === '1' ? 'left' : 'right';
+    const action = shortcuts.match(e, 'window');
+    if (action === 'copy') copyFrom(activeSide);
+    else if (action === 'newFolder') pane?.newFolder();
+    else if (action === 'refresh') pane?.refresh();
+    else if (action === 'editPath') pane?.editPath();
+    else if (action === 'filter') pane?.focusFilter();
+    else if (action === 'hidden') pane?.toggleHidden();
+    else if (action === 'quickConnect') dialog = { mode: 'quick' };
+    else if (action === 'sidebar') sidebarOpen = !sidebarOpen;
+    else if (action === 'queue') queueOpen = !queueOpen;
+    else if (action === 'shortcuts') shortcutsOpen = true;
+    else if (action === 'leftPane' || action === 'rightPane') {
+      activeSide = action === 'leftPane' ? 'left' : 'right';
       panes[activeSide]?.focusList();
     } else {
       return;
@@ -298,21 +293,21 @@
       class="btn icon ghost"
       aria-label={t('sidebar')}
       aria-pressed={sidebarOpen}
-      title="{t('sidebar')} (Ctrl+B)"
+      title={shortcuts.title(t('sidebar'), 'sidebar')}
       onclick={() => (sidebarOpen = !sidebarOpen)}
     >
       <Icon name="sidebar" />
     </button>
     <span class="brand"><span class="logo" aria-hidden="true"></span>oxfer</span>
     <div class="spacer"></div>
-    <button type="button" class="btn primary" onclick={() => (dialog = { mode: 'quick' })} title="{t('quickConnect')} (Ctrl+N)">
+    <button type="button" class="btn primary" onclick={() => (dialog = { mode: 'quick' })} title={shortcuts.title(t('quickConnect'), 'quickConnect')}>
       <Icon name="plug" />{t('quickConnect')}
     </button>
     <button
       type="button"
       class="btn"
       onclick={() => copyFrom(activeSide)}
-      title="{t('copyToOther')} (F5)"
+      title={shortcuts.title(t('copyToOther'), 'copy')}
       aria-label={t('copyToOther')}
     >
       <Icon name="copy" /><span class="hide-narrow">{t('copyToOther')}</span>
@@ -406,7 +401,7 @@
         <h2>{t('transfers')}</h2>
         <div class="spacer"></div>
         <button type="button" class="btn ghost" onclick={() => app.clearFinished()}>{t('clearFinished')}</button>
-        <button type="button" class="btn icon ghost" aria-label={t('close')} title="{t('close')} (Ctrl+J)" onclick={() => (queueOpen = false)}>
+        <button type="button" class="btn icon ghost" aria-label={t('close')} title={shortcuts.title(t('close'), 'queue')} onclick={() => (queueOpen = false)}>
           <Icon name="x" />
         </button>
       </div>
@@ -420,6 +415,12 @@
     <button type="button" class="link" title={t('changelog')} onclick={() => (changelogOpen = true)}>
       v{__APP_VERSION__}
     </button>
+    <button
+      type="button"
+      class="link"
+      title={shortcuts.title(t('shortcuts'), 'shortcuts')}
+      onclick={() => (shortcutsOpen = true)}>{t('shortcutsLink')}</button
+    >
     <button type="button" class="link" onclick={() => (updateOpen = true)}>{t('checkForUpdates')}</button>
     <button type="button" class="link" onclick={() => (queueOpen = !queueOpen)} aria-pressed={queueOpen}>
       {t('transfers')}: {t('activeTransfers', { count: activeTransfers })}
@@ -449,6 +450,10 @@
 
 {#if changelogOpen}
   <ChangelogDialog onclose={() => (changelogOpen = false)} />
+{/if}
+
+{#if shortcutsOpen}
+  <ShortcutsDialog onclose={() => (shortcutsOpen = false)} />
 {/if}
 
 {#if updateOpen}

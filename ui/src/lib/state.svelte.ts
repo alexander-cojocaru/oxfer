@@ -33,6 +33,8 @@ class AppState {
   /** Files transferred at the same time. */
   concurrency = $state(loadSize(PARALLEL));
   status = $state('');
+  /** Files marked with "Copy", waiting for "Paste". */
+  clipboard = $state.raw<{ session: string; paths: string[] } | null>(null);
 
   toast(kind: ToastKind, message: string, timeoutMs = kind === 'error' ? 9000 : 4000): void {
     const id = toastSeq++;
