@@ -5,6 +5,7 @@
   import { formatBytes } from '../lib/format';
   import { t } from '../lib/i18n';
   import { isLog } from '../lib/preview';
+  import { shortcuts } from '../lib/shortcuts.svelte';
   import { app } from '../lib/state.svelte';
   import type { Entry, FilePreview, SessionId } from '../lib/types';
 
@@ -96,7 +97,7 @@
     {#if preview?.content != null}
       <button type="button" class="btn" onclick={copy}>{t('copyToClipboard')}</button>
     {/if}
-    <button type="button" class="btn" onclick={() => oneditor(entry)} title="F4">{t('openInEditor')}</button>
+    <button type="button" class="btn" onclick={() => oneditor(entry)} title={shortcuts.title(t('openInEditor'), 'edit')}>{t('openInEditor')}</button>
     <button type="button" class="btn primary" data-autofocus onclick={onclose}>{t('close')}</button>
   {/snippet}
 </Modal>
