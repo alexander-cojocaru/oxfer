@@ -173,12 +173,18 @@ fn map_connect_err(e: HandlerError) -> Error {
     }
 }
 
+const KEEPALIVE: Duration = Duration::from_secs(15);
+
 /// SSH settings tuned for bulk transfer: a larger receive window lets the
 /// server keep more data in flight, and Nagle only delays pipelined requests.
 fn ssh_config() -> client::Config {
     client::Config {
         window_size: 16 * 1024 * 1024,
         nodelay: true,
+        // Notice a connection that died silently (sleep, network change): it
+        // is closed after three unanswered keepalives, about a minute.
+        keepalive_interval: Some(KEEPALIVE),
+        keepalive_max: 3,
         preferred: preferred_algorithms(),
         ..Default::default()
     }

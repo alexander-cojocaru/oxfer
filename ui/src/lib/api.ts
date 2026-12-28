@@ -41,7 +41,8 @@ export const api = {
   delete: (session: SessionId, paths: string[]) => invoke<void>('delete', { session, paths }),
   setPermissions: (session: SessionId, paths: string[], chmod: Chmod) =>
     invoke<ChmodReport>('set_permissions', { session, paths, chmod }),
-  readPreview: (session: SessionId, path: string) => invoke<FilePreview>('read_preview', { session, path }),
+  readPreview: (session: SessionId, path: string, fromEnd: boolean) =>
+    invoke<FilePreview>('read_preview', { session, path, fromEnd }),
   /** Returns the path of the file the editor opened (a local copy for remote files). */
   openInEditor: (session: SessionId, path: string) => invoke<string>('open_in_editor', { session, path }),
 

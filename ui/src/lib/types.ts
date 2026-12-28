@@ -177,7 +177,7 @@ export interface FilePreview {
   /** `null` for binary files. */
   content: string | null;
   binary: boolean;
-  /** Only the first megabyte is included. */
+  /** Only one megabyte is included: the first or the last one. */
   truncated: boolean;
   size: number;
 }
